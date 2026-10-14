@@ -1,0 +1,254 @@
+// Entry point, app-wide coordination, theme resources and the tray icon.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+
+// Opt into .NET 4.8 behaviour (per-monitor DPI scaling among others); csc doesn't stamp this by itself.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
+[assembly: AssemblyTitle("Liquid Dock")]
+[assembly: AssemblyProduct("Liquid Dock")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+
+static class Program
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--selftest") return SelfTest.Run();
+        if (args.Length > 0 && args[0] == "--livetest") return SelfTest.Live();
+        if (args.Length > 1 && args[0] == "--render") return SelfTest.Render(args[1]);
+        bool first;
+        var mutex = new Mutex(true, @"Local\LiquidDock", out first);
+        var open = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LiquidDock.Open");
+        var quit = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LiquidDock.Quit");
+        bool quitArg = args.Contains("--quit");
+        if (!first) { (quitArg ? quit : open).Set(); return 0; } // a second launch brings up Settings (or quits) the running dock
+        if (quitArg) return 0;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        App.Start(app, open);
+        ThreadPool.RegisterWaitForSingleObject(quit, delegate { app.Dispatcher.BeginInvoke(new Action(App.Quit)); }, null, -1, true);
+        app.Run();
+        GC.KeepAlive(mutex);
+        return 0;
+    }
+}
+
+static class App
+{
+    public static Settings S = new Settings();
+    public static Dock Dock;
+    public static SettingsWindow SettingsWin;
+    public static event Action SettingsChanged = delegate { };
+    static Tray tray;
+    static DispatcherTimer saveTimer;
+    static bool dirty, saveErrorShown;
+
+    public static void Start(Application app, EventWaitHandle open)
+    {
+        app.DispatcherUnhandledException += (s, e) => { Store.Log(e.Exception.ToString()); e.Handled = true; }; // a dock should survive a bad icon or a vanished window
+        AppDomain.CurrentDomain.UnhandledException += (s, e) => { Store.Log("fatal: " + e.ExceptionObject); try { Taskbar.Restore(); } catch { } };
+        S = Store.Load();
+        Theme.Install(app);
+        saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        saveTimer.Tick += delegate { Save(); };
+        Dock = new Dock();
+        Dock.Show();
+        tray = new Tray();
+        tray.Update();
+        ThreadPool.RegisterWaitForSingleObject(open, delegate { app.Dispatcher.BeginInvoke(new Action(() => { Dock.SetHidden(false); OpenSettings(null); })); }, null, -1, false);
+        app.Exit += delegate { Save(); Dock.Shutdown(); tray.Dispose(); };
+        app.SessionEnding += delegate { Save(); Dock.Shutdown(); }; // release the reserved screen strip on sign-out too
+    }
+
+    // Every setting change goes through here: live-apply everywhere, then autosave shortly after.
+    public static void Changed()
+    {
+        Theme.Apply();
+        if (Dock != null) Dock.ApplySettings();
+        SettingsChanged();
+        if (tray != null) tray.Update();
+        dirty = true;
+        if (saveTimer != null) { saveTimer.Stop(); saveTimer.Start(); }
+    }
+
+    public static void Save()
+    {
+        if (saveTimer != null) saveTimer.Stop();
+        if (!dirty) return;
+        dirty = false;
+        try { Store.Save(S); }
+        catch (Exception e)
+        {
+            Store.Log("save failed: " + e.Message);
+            if (!saveErrorShown) { saveErrorShown = true; MessageBox.Show("Liquid Dock couldn't save your settings.\n\n" + e.Message, "Liquid Dock", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        }
+    }
+
+    public static void OpenSettings(string page)
+    {
+        if (SettingsWin == null)
+        {
+            SettingsWin = new SettingsWindow();
+            SettingsWin.Closed += delegate { SettingsWin = null; };
+            SettingsWin.Show();
+        }
+        if (SettingsWin.WindowState == WindowState.Minimized) SettingsWin.WindowState = WindowState.Normal;
+        SettingsWin.Activate();
+        if (page != null) SettingsWin.ShowPage(page);
+    }
+
+    public static void Quit() { Application.Current.Shutdown(); }
+
+    // The dock and tray never take focus, so their menus never see clicks in other apps, Escape or app switches.
+    // Taking focus breaks the menu, so instead watch global state while it is open.
+    public static void Popup(ContextMenu m)
+    {
+        IntPtr fg = N.GetForegroundWindow();
+        var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+        bool[] was = new bool[4];
+        int[] keys = { 0x01, 0x02, 0x04, 0x1B }; // left, right, middle button, Escape
+        for (int i = 0; i < 4; i++) was[i] = N.GetAsyncKeyState(keys[i]) < 0;
+        watch.Tick += delegate
+        {
+            var down = keys.Select(k => N.GetAsyncKeyState(k) < 0).ToArray();
+            if (MenuShouldClose(N.GetForegroundWindow() != fg, was, down, OverOwnWindow)) m.IsOpen = false;
+            was = down;
+        };
+        m.Opened += delegate { watch.Start(); };
+        m.Closed += delegate { watch.Stop(); };
+        m.IsOpen = true;
+    }
+
+    // Close on an app switch, a fresh Escape press, or a fresh mouse press outside our own windows.
+    public static bool MenuShouldClose(bool foregroundChanged, bool[] was, bool[] down, Func<bool> overOwn)
+    {
+        if (foregroundChanged || (down[3] && !was[3])) return true;
+        for (int i = 0; i < 3; i++) if (down[i] && !was[i] && !overOwn()) return true;
+        return false;
+    }
+
+    // Clicks on our own windows (the menu, its submenus, the dock) are left to WPF.
+    static bool OverOwnWindow()
+    {
+        N.POINT p; N.GetCursorPos(out p);
+        uint pid; N.GetWindowThreadProcessId(N.WindowFromPoint(p), out pid);
+        return pid == (uint)Process.GetCurrentProcess().Id;
+    }
+}
+
+static class Theme
+{
+    public static bool Light = true, Transparency = true;
+    static bool sysLight, sysTransparency, read;
+
+    static int Reg(string name, int fallback)
+    {
+        object o = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", name, fallback);
+        return o is int ? (int)o : fallback;
+    }
+
+    // Re-reads the Windows theme; true when it changed since last time.
+    public static bool Refresh()
+    {
+        bool l = Reg("SystemUsesLightTheme", 0) == 1, t = Reg("EnableTransparency", 1) == 1;
+        bool changed = read && (l != sysLight || t != sysTransparency);
+        sysLight = l; sysTransparency = t; read = true;
+        return changed;
+    }
+
+    public static void Install(Application app)
+    {
+        using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("LiquidDock.Styles.xaml"))
+            app.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Load(s));
+        Apply();
+    }
+
+    static Brush B(long argb)
+    {
+        var b = new SolidColorBrush(Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
+        b.Freeze();
+        return b;
+    }
+
+    public static void Apply()
+    {
+        if (!read) Refresh();
+        Light = App.S.Theme == ThemeMode.Auto ? sysLight : App.S.Theme == ThemeMode.Light;
+        Transparency = sysTransparency;
+        var app = Application.Current;
+        if (app == null) return;
+        var r = app.Resources;
+        r["Text"] = B(Light ? 0xFF1D1D1F : 0xFFF5F5F7);
+        r["Text2"] = B(Light ? 0xFF6E6E73 : 0xFFA1A1A6);
+        r["Text3"] = B(Light ? 0xFF9A9AA0 : 0xFF77777C);
+        r["Accent"] = B(Light ? 0xFF007AFF : 0xFF0A84FF);
+        r["Card"] = B(Light ? 0xC8FFFFFF : 0x14FFFFFF);
+        r["CardStroke"] = B(Light ? 0x12000000 : 0x14FFFFFF);
+        r["Sep"] = B(Light ? 0x14000000 : 0x18FFFFFF);
+        r["Field"] = B(Light ? 0x0F000000 : 0x1CFFFFFF);
+        r["FieldHover"] = B(Light ? 0x1A000000 : 0x2AFFFFFF);
+        r["Hover"] = B(Light ? 0x0D000000 : 0x12FFFFFF);
+        r["SegmentBg"] = B(Light ? 0xFFFFFFFF : 0xFF5A5A5E);
+        r["TrackOff"] = B(Light ? 0x29000000 : 0x38FFFFFF);
+        r["Menu"] = B(Light ? 0xF7F6F6F8 : 0xF52A2A2D);
+        r["MenuStroke"] = B(Light ? 0x22000000 : 0x30FFFFFF);
+        r["Content"] = B(Light ? 0xEEF7F7F9 : 0xE81E1E20);
+        r["Wallpaper"] = new LinearGradientBrush(Color.FromRgb(0x2A, 0x5B, 0xD7), Color.FromRgb(0x8E, 0xC5, 0xE8), 35);
+    }
+}
+
+class Tray : IDisposable
+{
+    Forms.NotifyIcon icon;
+
+    public void Update()
+    {
+        if (App.S.TrayIcon && icon == null) Create();
+        else if (!App.S.TrayIcon && icon != null) Dispose();
+    }
+
+    void Create()
+    {
+        icon = new Forms.NotifyIcon { Text = "Liquid Dock" };
+        try { icon.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Process.GetCurrentProcess().MainModule.FileName); }
+        catch { icon.Icon = System.Drawing.SystemIcons.Application; }
+        icon.MouseUp += (s, e) =>
+        {
+            if (e.Button == Forms.MouseButtons.Left) App.OpenSettings(null);
+            else if (e.Button == Forms.MouseButtons.Right) Menu();
+        };
+        icon.Visible = true;
+    }
+
+    void Menu()
+    {
+        var m = new ContextMenu { Placement = PlacementMode.MousePoint };
+        Action<string, Action> add = (h, a) => { var mi = new MenuItem { Header = h }; mi.Click += delegate { a(); }; m.Items.Add(mi); };
+        add("Liquid Dock Settings…", () => App.OpenSettings(null));
+        add(App.Dock.UserHidden ? "Show Dock" : "Hide Dock", App.Dock.ToggleHidden);
+        m.Items.Add(new Separator());
+        add("Quit Liquid Dock", App.Quit);
+        App.Popup(m);
+    }
+
+    public void Dispose()
+    {
+        if (icon == null) return;
+        icon.Visible = false;
+        icon.Dispose();
+        icon = null;
+    }
+}
