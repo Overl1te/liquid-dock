@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -94,6 +96,28 @@ static class SelfTest
         File.WriteAllText(Store.FilePath, "{ corrupt");
         var rec = Store.Load();
         Check(rec != null && rec.Items.Count > 0 && File.Exists(Store.FilePath + ".bad"), "corrupt settings file is kept as .bad and defaults load");
+
+        Store.Save(new Settings { Version = 2, Items = new List<ItemSpec> { AppSpec(explorer), AppSpec(Settings.RecycleBin) } });
+        var upgraded = Store.Load();
+        Check(upgraded.Version == 3 && upgraded.Items.Count == 3 && upgraded.Items[1].Kind == ItemKind.ControlCenter && upgraded.Items[2].Path == Settings.RecycleBin,
+            "upgrading from version 2 adds the Control Center icon once, before the Recycle Bin");
+        upgraded.Items.RemoveAt(1);
+        Store.Save(upgraded);
+        Check(!Store.Load().Items.Any(i => i.Kind == ItemKind.ControlCenter), "a removed Control Center icon stays removed");
+        Check(Settings.DefaultItems().Count(i => i.Kind == ItemKind.ControlCenter) == 1, "new docks come with the Control Center icon");
+
+        int rows;
+        var cells = ControlCenter.Pack(new[] { new Size(2, 1), new Size(2, 2), new Size(2, 1), new Size(2, 1), new Size(2, 1), new Size(4, 1), new Size(1, 1) }, 4, out rows);
+        Check(cells[0] == new Point(0, 0) && cells[1] == new Point(2, 0) && cells[2] == new Point(0, 1) && cells[3] == new Point(0, 2) && cells[4] == new Point(2, 2),
+            "control center: each tile takes the first free spot that fits");
+        Check(cells[5] == new Point(0, 3) && cells[6] == new Point(0, 4) && rows == 5, "control center: a full-width control starts a new row");
+        Check(ControlCenter.Pack(new[] { new Size(9, 1) }, 4, out rows)[0] == new Point(0, 0) && rows == 1, "control center: an oversized tile is clamped to the grid");
+        var cc = Store.Parse("{\"CcControls\":[\"sound\",\"nope\",\"wifi\",\"sound\"],\"CcScale\":999}");
+        Check(cc.CcControls.SequenceEqual(new[] { "sound", "wifi" }) && cc.CcScale == 130, "control center: unknown and repeated controls dropped, size clamped");
+        Check(Store.Parse("{}").CcControls.SequenceEqual(ControlCenter.DefaultControls()) && Store.Parse("{\"CcControls\":[]}").CcControls.Count == 0,
+            "control center: all controls by default; turning them all off is kept");
+        Check(ControlCenter.Modules.All(m => m.W >= 1 && m.W <= ControlCenter.Cols && m.H >= 1) && ControlCenter.Modules.Select(m => m.Id).Distinct().Count() == ControlCenter.Modules.Length,
+            "control center: module table is sane");
 
         int mods, vk;
         Check(Hotkey.TryParse("Ctrl+Alt+D", out mods, out vk) && (mods & 3) == 3 && vk == 0x44, "hotkey parse");
@@ -216,6 +240,7 @@ static class SelfTest
     {
         Store.Dir = Path.Combine(Path.GetTempPath(), "LiquidDockTest-" + Guid.NewGuid().ToString("N"));
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(app.Dispatcher));
         Theme.Install(app);
         try { LiveTests(); }
         catch (Exception e) { failures++; Console.WriteLine("CRASH " + e); }
@@ -280,6 +305,105 @@ static class SelfTest
         Check(!File.Exists(Path.Combine(Store.Dir, "taskbar.state")), "saved state cleared after restore");
         Taskbar.Restore();
         Check(Taskbar.State() == orig && bars.All(h => N.IsWindowVisible(h)), "restore without a prior hide changes nothing");
+
+        ControlCenterLive();
+    }
+
+    static T Wait<T>(System.Threading.Tasks.Task<T> t, int ms)
+    {
+        for (int i = 0; i < ms / 50 && !t.IsCompleted; i++) Pump(50);
+        return t.IsCompleted && !t.IsFaulted && !t.IsCanceled ? t.Result : default(T);
+    }
+
+    static void Escape(Window w)
+    {
+        w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent }); // in-process, not real input
+    }
+
+    // Reads this PC's real state; every write puts back the value it just read, so nothing changes.
+    static void ControlCenterLive()
+    {
+        Sys.Start();
+        for (int i = 0; i < 60 && !(Sys.RadiosLoaded && Sys.BrightnessKnown); i++) Pump(50);
+        Sys.PollAudio();
+        Check(Sys.RadiosLoaded, "radios read: Wi-Fi " + (Sys.Wifi == null ? "none" : Sys.WifiOn ? "on, " + (Sys.Ssid ?? "not connected") : "off") + "; Bluetooth " + (Sys.Bluetooth == null ? "none" : Sys.BtOn ? "on" : "off"));
+        Console.WriteLine("info  volume " + Sys.Volume + (Sys.Muted ? " muted" : "") + ", microphone " + (Sys.HasMic ? (Sys.MicMuted ? "muted" : "live") : "none") +
+            ", brightness " + Sys.Brightness + ", dark mode " + Sys.Dark + ", do not disturb " + Sys.Dnd());
+        if (Sys.Volume >= 0)
+        {
+            double v0 = Sys.Volume;
+            bool m0 = Sys.Muted;
+            Sys.SetVolume(v0); Sys.SetMuted(m0); Sys.PollAudio();
+            Check(Math.Abs(Sys.Volume - v0) < 1 && Sys.Muted == m0, "volume and mute written and read back unchanged");
+            var outs = Sys.Outputs();
+            Check(outs.Count(o => o.Default) == 1 && outs.All(o => !string.IsNullOrEmpty(o.Name)), "output devices listed with names, one of them the default (" + string.Join(", ", outs.Select(o => o.Name)) + ")");
+        }
+        if (Sys.HasMic) { bool mm = Sys.MicMuted; Sys.SetMicMuted(mm); Sys.PollAudio(); Check(Sys.MicMuted == mm, "microphone mute written and read back unchanged"); }
+        if (Sys.Brightness >= 0)
+        {
+            int b0 = Sys.Brightness;
+            Sys.SetBrightness(b0); Pump(1000);
+            Sys.PollBrightness(); Pump(800);
+            Check(Sys.Brightness == b0, "brightness written and read back unchanged (" + b0 + "%)");
+        }
+        Check(Sys.Dnd() != null, "Do Not Disturb state readable");
+        if (Sys.WifiOn)
+        {
+            var nets = Wait(Sys.Scan(), 8000);
+            Check(nets != null && nets.Count > 0, "Wi-Fi scan found " + (nets == null ? 0 : nets.Count) + " network(s)" + (nets != null && Sys.Ssid != null ? ", joined one first: " + (nets.Count > 0 && nets[0].Ssid == Sys.Ssid) : ""));
+        }
+        if (Sys.BtOn) Check(Wait(Sys.PairedDevices(), 5000) != null, "Bluetooth paired devices listed");
+
+        var mon = Monitors.Find("");
+        int cx = (mon.Work.Left + mon.Work.Right) / 2;
+        var anchor = new N.RECT { Left = cx - 20, Right = cx + 20, Top = mon.Work.Bottom - 70, Bottom = mon.Work.Bottom - 20 };
+        GlassPanel panel = null;
+        bool done = false;
+        var view = new ControlCenterView(() => panel.Dismiss());
+        var look = ControlCenterView.PanelLook();
+        panel = new GlassPanel(view, anchor, Edge.Bottom, mon, look) { Back = view.Back };
+        panel.Done += () => done = true;
+        panel.Show(); panel.Activate();
+        Pump(900);
+        var card = (Grid)panel.Content;
+        var host = (FluidHost)((Border)card.Children[1]).Child;
+        double pad = look.Padding.Top + look.Padding.Bottom, homeH = card.ActualHeight;
+        Check(homeH > 100 && Math.Abs(homeH - host.Natural - pad) < 1.5, "Control Center opens at its content's height (" + Math.Round(homeH) + " px)");
+        view.Open("sound"); Pump(1600);
+        Check(view.InDetail && Math.Abs(card.ActualHeight - host.Natural - pad) < 1.5 && Math.Abs(card.ActualHeight - homeH) > 20, "a detail view springs the glass to its own height");
+        Escape(panel); Pump(1600);
+        Check(!view.InDetail && !done && Math.Abs(card.ActualHeight - homeH) < 1.5, "Escape steps back to the controls and the glass springs back");
+        Escape(panel); Pump(800);
+        Check(done, "Escape on the controls closes the Control Center");
+
+        done = false;
+        view = new ControlCenterView(() => panel.Dismiss());
+        panel = new GlassPanel(view, anchor, Edge.Bottom, mon, look) { Back = view.Back };
+        panel.Done += () => done = true;
+        panel.Show(); panel.Activate(); Pump(600);
+        if (!panel.IsActive) Console.WriteLine("skip  click-outside closes it (Windows didn't let the test panel take focus)");
+        else
+        {
+            var other = new Window { Width = 120, Height = 60, Left = 0, Top = 0, ShowActivated = true, Title = "Liquid Dock test" };
+            other.Show(); other.Activate(); Apps.Focus(new System.Windows.Interop.WindowInteropHelper(other).Handle);
+            Pump(800);
+            Check(done, "activating another window (a click outside) closes the Control Center");
+            other.Close();
+        }
+        if (!done) { panel.Dismiss(); Pump(600); }
+
+        // a left-edge dock: the panel sits beside the icon, level with it as far as the screen allows
+        int iy = mon.Work.Top + (mon.Work.Bottom - mon.Work.Top) * 2 / 3;
+        var side = new N.RECT { Left = mon.Work.Left + 8, Right = mon.Work.Left + 58, Top = iy - 25, Bottom = iy + 25 };
+        view = new ControlCenterView(() => { });
+        panel = new GlassPanel(view, side, Edge.Left, mon, look);
+        panel.Show(); Pump(900);
+        card = (Grid)panel.Content;
+        N.RECT wr;
+        N.GetWindowRect(new System.Windows.Interop.WindowInteropHelper(panel).Handle, out wr);
+        double iconY = (iy - wr.Top) / mon.Scale, h = card.ActualHeight, want = Math.Max(18 + h / 2, Math.Min(panel.Height - 18 - h / 2, iconY));
+        Check(Math.Abs(card.Margin.Top + h / 2 - want) < 2 && wr.Left >= side.Right - 30, "left-edge dock: the panel opens beside the icon, level with it within the screen");
+        panel.Dismiss(); Pump(600);
     }
 
     // ---------- offscreen rendering for visual checks ----------
@@ -307,17 +431,57 @@ static class SelfTest
             var w = new SettingsWindow();
             var root = (FrameworkElement)w.Content;
             w.Content = null;
-            foreach (var page in new[] { "General", "Layout", "Items", "Appearance", "Animations", "Behavior", "Displays", "Presets" })
+            foreach (var page in new[] { "General", "Layout", "Items", "Appearance", "Animations", "Behavior", "Control Center", "Displays", "Presets" })
             {
                 w.ShowPage(page);
                 var host = new Grid { Background = new ImageBrush(DockPreview.Wall(light, false)) { Stretch = Stretch.UniformToFill } };
                 host.Children.Add(root);
-                Save(host, 1044, 764, Path.Combine(dir, "settings-" + page.ToLower() + "-" + tag + ".png"));
+                Save(host, 1044, 764, Path.Combine(dir, "settings-" + page.ToLower().Replace(' ', '-') + "-" + tag + ".png"));
                 host.Children.Clear();
             }
         }
+        RenderControlCenter(dir);
         Console.WriteLine("rendered to " + dir);
         return 0;
+    }
+
+    // The Control Center home and detail views on a sample wallpaper, reading this PC's real state (nothing is changed).
+    static void RenderControlCenter(string dir)
+    {
+        System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        App.S.Animations = false; // capture end states, not mid-transition frames
+        Sys.Start();
+        Pump(1500);
+        foreach (var light in new[] { true, false })
+        {
+            App.S.Theme = light ? ThemeMode.Light : ThemeMode.Dark;
+            Theme.Apply();
+            var view = new ControlCenterView(() => { });
+            foreach (var page in new[] { "home", "wifi", "bluetooth", "sound" })
+            {
+                if (page != "home") view.Open(page);
+                Pump(page == "wifi" ? 8000 : 600);
+                Relayout(view); // it was re-parented while detached, so its cached layout is stale
+                var look = ControlCenterView.PanelLook();
+                var body = new Border { Padding = look.Padding, Child = view };
+                var card = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                card.Children.Add(new GlassBackdrop { Radius = look.Radius, MinTint = look.Tint });
+                card.Children.Add(body);
+                card.SetResourceReference(TextElement.ForegroundProperty, "Text");
+                var host = new Grid { Background = new ImageBrush(DockPreview.Wall(light, true)) { Stretch = Stretch.UniformToFill } };
+                host.Children.Add(card);
+                Save(host, 440, 820, Path.Combine(dir, "cc-" + page + "-" + (light ? "light" : "dark") + ".png"));
+                body.Child = null;
+                if (page != "home") view.Back();
+            }
+        }
+    }
+
+    static void Relayout(DependencyObject d)
+    {
+        var u = d as UIElement;
+        if (u != null) u.InvalidateMeasure();
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Relayout(VisualTreeHelper.GetChild(d, i));
     }
 
     static void Save(FrameworkElement el, int w, int h, string file)

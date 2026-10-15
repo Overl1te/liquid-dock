@@ -16,7 +16,7 @@ public enum ThemeMode { Auto, Light, Dark }
 public enum MotionKind { Smooth, Spring }
 public enum HideStyle { Slide, Fade, SlideFade }
 public enum MaximizedMode { Overlap, Hide, Reserve }
-public enum ItemKind { App, Divider, Folder, Clock, Battery, Media, AutoSep }
+public enum ItemKind { App, Divider, Folder, Clock, Battery, Media, AutoSep, ControlCenter }
 
 [AttributeUsage(AttributeTargets.Field)] public class NotInPresetAttribute : Attribute { }
 
@@ -64,7 +64,10 @@ public class Settings
     [NotInPreset] public Dictionary<string, DisplayPos> Displays = new Dictionary<string, DisplayPos>();
     // Items
     [NotInPreset] public List<ItemSpec> Items = new List<ItemSpec>();
-    [NotInPreset] public int Version = 2;
+    // Control Center: the controls shown, in order, and the panel's look
+    [NotInPreset] public List<string> CcControls = ControlCenter.DefaultControls();
+    public double CcOpacity = 40, CcRadius = 30, CcScale = 100;
+    [NotInPreset] public int Version = 3;
 
     public static readonly Dictionary<string, double[]> Ranges = new Dictionary<string, double[]>
     {
@@ -76,6 +79,7 @@ public class Settings
         { "Magnification", new double[] { 100, 260 } }, { "WaveWidth", new double[] { 1, 6 } }, { "Speed", new double[] { 25, 300 } },
         { "Springiness", new double[] { 0, 100 } }, { "Lift", new double[] { 0, 24 } },
         { "RevealDelay", new double[] { 0, 1500 } }, { "HideDelay", new double[] { 0, 3000 } },
+        { "CcOpacity", new double[] { 0, 100 } }, { "CcRadius", new double[] { 12, 40 } }, { "CcScale", new double[] { 80, 130 } },
     };
 
     public double Get(string field) { return (double)typeof(Settings).GetField(field).GetValue(this); }
@@ -121,6 +125,20 @@ public class Settings
             p.OffsetX = Math.Max(-4000, Math.Min(4000, p.OffsetX)); p.OffsetY = Math.Max(-4000, Math.Min(4000, p.OffsetY));
         }
         Items = CleanItems(Items, true);
+        CcControls = CcControls == null ? ControlCenter.DefaultControls() : CcControls.Where(ControlCenter.Known).Distinct().ToList();
+    }
+
+    public const string RecycleBin = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+    // Settings from version 2 get the Control Center icon once, just before the Recycle Bin when that ends the dock.
+    public void Migrate()
+    {
+        if (Version < 3 && !Items.Any(i => i.Kind == ItemKind.ControlCenter))
+        {
+            int at = Items.Count > 0 && Items[Items.Count - 1].Path == RecycleBin ? Items.Count - 1 : Items.Count;
+            Items.Insert(at, new ItemSpec { Kind = ItemKind.ControlCenter });
+        }
+        Version = 3;
     }
 
     static List<ItemSpec> CleanItems(List<ItemSpec> list, bool topLevel)
@@ -159,8 +177,8 @@ public class Settings
             @"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App" };
         var r = apps.Where(Shell.Exists).Select(p => new ItemSpec { Kind = ItemKind.App, Path = p }).ToList();
         r.Add(new ItemSpec { Kind = ItemKind.Divider });
-        const string bin = "::{645FF040-5081-101B-9F08-00AA002F954E}"; // Recycle Bin
-        if (Shell.Exists(bin)) r.Add(new ItemSpec { Kind = ItemKind.App, Path = bin });
+        r.Add(new ItemSpec { Kind = ItemKind.ControlCenter });
+        if (Shell.Exists(RecycleBin)) r.Add(new ItemSpec { Kind = ItemKind.App, Path = RecycleBin });
         return r;
     }
 }
@@ -210,7 +228,7 @@ static class Store
     {
         if (File.Exists(FilePath))
         {
-            try { return Parse(File.ReadAllText(FilePath)); }
+            try { var loaded = Parse(File.ReadAllText(FilePath)); loaded.Migrate(); return loaded; }
             catch (Exception e)
             {
                 Log("settings.json unreadable, starting fresh: " + e.Message);

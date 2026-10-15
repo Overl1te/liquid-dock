@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -15,6 +16,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 // The dock drawn over a sample wallpaper; interactive previews edit the real settings.
@@ -217,7 +219,7 @@ class SettingsWindow : Window
         host.Children.Add(noResults);
         Content = root;
 
-        BuildGeneral(); BuildLayout(); BuildItems(); BuildAppearance(); BuildAnimations(); BuildBehavior(); BuildDisplays(); BuildPresets();
+        BuildGeneral(); BuildLayout(); BuildItems(); BuildAppearance(); BuildAnimations(); BuildBehavior(); BuildControlCenter(); BuildDisplays(); BuildPresets();
         ShowPage("General");
 
         Action onChanged = () => { RefreshAll(); backdrop.BlurBehind = glass != null && Theme.Transparency; backdrop.InvalidateVisual(); };
@@ -567,7 +569,7 @@ class SettingsWindow : Window
         }));
 
         c = AddCard(p, "About");
-        Row(c, "Liquid Dock 2.0", null, Btn("Quit Liquid Dock", App.Quit),
+        Row(c, "Liquid Dock 2.1", null, Btn("Quit Liquid Dock", App.Quit),
             "A Liquid Glass dock for Windows 10 and 11. This build is a standalone .exe with no online update service: to update, replace LiquidDock.exe with a newer copy.");
     }
 
@@ -773,6 +775,104 @@ class SettingsWindow : Window
     }
 
     DisplayPos Pos() { return S.Pos(Monitors.Find(S.Monitor).Id); }
+
+    // ---------- Control Center ----------
+    void BuildControlCenter()
+    {
+        var p = AddPage("Control Center", "", 0xFF375F, false);
+        var c = AddCard(p, null);
+        Toggle(c, "Show Control Center in the dock", "Its icon opens the panel. Click outside the panel or press Esc to close it; Esc also steps back from a detail view.",
+            () => S.Items.Any(i => i.Kind == ItemKind.ControlCenter),
+            v => { if (v) S.Items.Add(new ItemSpec { Kind = ItemKind.ControlCenter }); else S.Items.RemoveAll(i => i.Kind == ItemKind.ControlCenter); });
+
+        c = AddCard(p, "Controls");
+        var list = new StackPanel();
+        Add(c, list, "controls order " + string.Join(" ", ControlCenter.Modules.Select(m => m.Name + " " + m.Help)));
+        var focusable = new Dictionary<string, Control>();
+        string shown = null;
+        Action fill = () =>
+        {
+            string sig = string.Join(",", S.CcControls) + "|" + string.Join(",", ControlCenter.Modules.Select(m => ControlCenter.Unavailable(m.Id)));
+            if (sig == shown) return;
+            shown = sig;
+            var had = focusable.FirstOrDefault(kv => kv.Value.IsKeyboardFocused).Key; // rebuilding must not lose the keyboard user's place
+            focusable.Clear();
+            list.Children.Clear();
+            foreach (var m in S.CcControls.Select(ControlCenter.Find).Concat(ControlCenter.Modules.Where(m => !S.CcControls.Contains(m.Id))))
+                list.Children.Add(ControlRow(m, list.Children.Count > 0, focusable));
+            Control again;
+            if (had != null && focusable.TryGetValue(had, out again)) Dispatcher.BeginInvoke(new Action(() => again.Focus()), DispatcherPriority.Input);
+        };
+        Sys.Start(); Sys.PollAudio(); Widgets.ReadBattery();
+        fill();
+        refresh.Add(fill);
+        Action onSys = () => fill(); // availability is known once radios and brightness have been read
+        Sys.Changed += onSys;
+        Closed += delegate { Sys.Changed -= onSys; };
+        Note(c, "Turn controls on or off and use the arrows to set their order. Wide controls take the first free space that fits, like on a Mac.");
+
+        c = AddCard(p, "Appearance");
+        Slider(c, "CcOpacity", "Glass opacity", "%", "How frosted the panel is. Lower lets more of the desktop show through.");
+        Slider(c, "CcRadius", "Corner radius", "px", "How rounded the panel's corners are.");
+        Slider(c, "CcScale", "Size", "%", "Scales the whole panel and its controls.");
+        Note(c, "The panel also follows the Light / Dark appearance and the animation settings.");
+    }
+
+    FrameworkElement ControlRow(CcModule m, bool separator, Dictionary<string, Control> focusable)
+    {
+        int at = S.CcControls.IndexOf(m.Id);
+        bool on = at >= 0;
+        string why = ControlCenter.Unavailable(m.Id);
+        var g = new Grid { MinHeight = 52 };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        if (separator)
+        {
+            var sep = new Border { Height = 1, Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top };
+            sep.SetResourceReference(Border.BackgroundProperty, "Sep");
+            Grid.SetColumnSpan(sep, 5);
+            g.Children.Add(sep);
+        }
+        var tile = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Margin = new Thickness(16, 0, 12, 0) };
+        tile.SetResourceReference(Border.BackgroundProperty, on ? "Accent" : "Text3");
+        var glyph = new TextBlock { Text = m.Glyph, FontSize = 13, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        glyph.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+        tile.Child = glyph;
+        g.Children.Add(tile);
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 8, 8) };
+        text.Children.Add(new TextBlock { Text = m.Name, FontSize = 13.5 });
+        text.Children.Add(Sub(why == null ? m.Help : m.Help + " Not available on this PC: " + why));
+        Grid.SetColumn(text, 1);
+        g.Children.Add(text);
+        Func<string, string, int, Button> arrow = (glyphText, tip, d) =>
+        {
+            var t = new TextBlock { Text = glyphText, FontSize = 12 };
+            t.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            var b = new Button { Content = t, ToolTip = tip, Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(b, tip + " " + m.Name);
+            b.IsEnabled = on && at + d >= 0 && at + d < S.CcControls.Count;
+            b.Click += delegate { S.CcControls.RemoveAt(at); S.CcControls.Insert(at + d, m.Id); App.Changed(); };
+            focusable[m.Id + tip] = b;
+            return b;
+        };
+        var up = arrow("", "Move up", -1);
+        var down = arrow("", "Move down", 1);
+        Grid.SetColumn(up, 2); Grid.SetColumn(down, 3);
+        g.Children.Add(up); g.Children.Add(down);
+        var sw = new ToggleButton { IsChecked = on, Margin = new Thickness(8, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+        sw.SetResourceReference(StyleProperty, "Switch");
+        AutomationProperties.SetName(sw, "Show " + m.Name);
+        RoutedEventHandler h = delegate
+        {
+            S.CcControls.Remove(m.Id);
+            if (sw.IsChecked == true) S.CcControls.Add(m.Id);
+            App.Changed();
+        };
+        sw.Checked += h; sw.Unchecked += h;
+        focusable[m.Id + "switch"] = sw;
+        Grid.SetColumn(sw, 4);
+        g.Children.Add(sw);
+        return g;
+    }
 
     // ---------- Displays ----------
     void BuildDisplays()
@@ -996,6 +1096,7 @@ class SettingsWindow : Window
                 case ItemKind.Folder: return "Folder  ·  " + (s.Children == null ? 0 : s.Children.Count) + " apps";
                 case ItemKind.Clock: return "Widget  ·  clock";
                 case ItemKind.Battery: return "Widget  ·  battery";
+                case ItemKind.ControlCenter: return "Quick settings panel";
                 default: return "Widget  ·  now playing";
             }
         }
@@ -1010,6 +1111,7 @@ class SettingsWindow : Window
                 case ItemKind.Folder: return "Folder";
                 case ItemKind.Clock: return "Clock";
                 case ItemKind.Battery: return "Battery";
+                case ItemKind.ControlCenter: return "Control Center";
                 default: return "Now Playing";
             }
         }
@@ -1106,6 +1208,7 @@ class SettingsWindow : Window
             add(m, "Clock Widget", () => Insert(new ItemSpec { Kind = ItemKind.Clock }));
             add(m, "Battery Widget", () => Insert(new ItemSpec { Kind = ItemKind.Battery }));
             add(m, "Now Playing Widget", () => Insert(new ItemSpec { Kind = ItemKind.Media }));
+            add(m, "Control Center", () => Insert(new ItemSpec { Kind = ItemKind.ControlCenter }));
             return m;
         }
 
@@ -1214,6 +1317,9 @@ class SettingsWindow : Window
                     break;
                 case ItemKind.Media:
                     details.Children.Add(Label("Shows what's playing in any app that supports Windows media controls (Spotify, browsers, Media Player…). Click for album art and play / pause / skip."));
+                    break;
+                case ItemKind.ControlCenter:
+                    details.Children.Add(Label("Click it in the dock for Wi-Fi, Bluetooth, sound, brightness and other quick settings. Choose the controls on the Control Center page."));
                     break;
             }
         }

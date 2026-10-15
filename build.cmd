@@ -10,7 +10,8 @@ set WM=%WINDIR%\System32\WinMetadata
   -r:System.Numerics.dll -r:"%FW%\System.Numerics.Vectors.dll" -r:"%FW%\System.Runtime.dll" -r:"%FW%\System.Runtime.WindowsRuntime.dll" ^
   -r:"%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" -r:"%FW%\System.Threading.Tasks.dll" ^
   -r:"%WM%\Windows.UI.winmd" -r:"%WM%\Windows.Foundation.winmd" -r:"%WM%\Windows.Media.winmd" -r:"%WM%\Windows.Storage.winmd" ^
-  -r:Microsoft.CSharp.dll -r:System.Core.dll -r:System.Web.Extensions.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll ^
+  -r:"%WM%\Windows.Devices.winmd" -r:"%WM%\Windows.Networking.winmd" -r:"%WM%\Windows.Security.winmd" ^
+  -r:Microsoft.CSharp.dll -r:System.Core.dll -r:System.Web.Extensions.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Management.dll ^
   src\*.cs
 if errorlevel 1 exit /b 1
 echo Built %CD%\LiquidDock.exe

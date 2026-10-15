@@ -19,8 +19,8 @@ using Forms = System.Windows.Forms;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 [assembly: AssemblyTitle("Liquid Dock")]
 [assembly: AssemblyProduct("Liquid Dock")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 static class Program
 {
@@ -38,6 +38,7 @@ static class Program
         if (!first) { (quitArg ? quit : open).Set(); return 0; } // a second launch brings up Settings (or quits) the running dock
         if (quitArg) return 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher)); // awaits started during startup resume on the UI thread
         App.Start(app, open);
         ThreadPool.RegisterWaitForSingleObject(quit, delegate { app.Dispatcher.BeginInvoke(new Action(App.Quit)); }, null, -1, true);
         app.Run();
@@ -68,6 +69,7 @@ static class App
         Dock.Show();
         tray = new Tray();
         tray.Update();
+        Sys.Start(); // the Control Center then opens with Wi-Fi, Bluetooth and brightness already known
         ThreadPool.RegisterWaitForSingleObject(open, delegate { app.Dispatcher.BeginInvoke(new Action(() => { Dock.SetHidden(false); OpenSettings(null); })); }, null, -1, false);
         app.Exit += delegate { Save(); Dock.Shutdown(); tray.Dispose(); };
         app.SessionEnding += delegate { Save(); Dock.Shutdown(); }; // release the reserved screen strip on sign-out too
@@ -207,6 +209,15 @@ static class Theme
         r["MenuStroke"] = B(Light ? 0x22000000 : 0x30FFFFFF);
         r["Content"] = B(Light ? 0xEEF7F7F9 : 0xE81E1E20);
         r["Wallpaper"] = new LinearGradientBrush(Color.FromRgb(0x2A, 0x5B, 0xD7), Color.FromRgb(0x8E, 0xC5, 0xE8), 35);
+        // Control Center: glass modules on the glass panel; "on" controls are solid (white in light mode, accent in dark)
+        r["CcTile"] = B(Light ? 0x80FFFFFF : 0x1CFFFFFF);
+        r["CcTileHover"] = B(Light ? 0xB0FFFFFF : 0x2CFFFFFF);
+        var rim = new LinearGradientBrush(Color.FromArgb((byte)(Light ? 0xD0 : 0x50), 255, 255, 255), Color.FromArgb((byte)(Light ? 0x40 : 0x14), 255, 255, 255), 90);
+        rim.Freeze();
+        r["CcRim"] = rim;
+        r["CcOff"] = B(Light ? 0x1C000000 : 0x26FFFFFF);
+        r["CcOn"] = B(Light ? 0xFFFFFFFF : 0xFF0A84FF);
+        r["CcOnGlyph"] = B(Light ? 0xFF007AFF : 0xFFFFFFFF);
     }
 }
 

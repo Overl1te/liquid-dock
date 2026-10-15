@@ -48,6 +48,7 @@ public class DockItem
             case ItemKind.Clock: AutoName = "Clock"; break;
             case ItemKind.Battery: AutoName = "Battery"; break;
             case ItemKind.Media: AutoName = "Now Playing"; break;
+            case ItemKind.ControlCenter: AutoName = "Control Center"; break;
             case ItemKind.Divider: AutoName = "Divider"; break;
         }
     }
@@ -547,6 +548,18 @@ class DockCore
                 }
                 var bt = T(label, s * 0.22, White);
                 dc.DrawText(bt, new Point(c.X - bt.Width / 2, c.Y - bt.Height / 2));
+                return;
+
+            case ItemKind.ControlCenter:
+                // two switches, one off and one on, like the macOS Control Center symbol
+                dc.DrawRoundedRectangle(TileDark, null, r, rad, rad);
+                double pw = s * 0.54, ph = s * 0.2, px = c.X - pw / 2, kr = ph * 0.32;
+                var upper = new Rect(px, c.Y - ph - s * 0.045, pw, ph);
+                var lower = new Rect(px, c.Y + s * 0.045, pw, ph);
+                dc.DrawRoundedRectangle(null, new Pen(White, Math.Max(0.8, s * 0.03)), upper, ph / 2, ph / 2);
+                dc.DrawEllipse(White, null, new Point(upper.Left + ph / 2, upper.Top + ph / 2), kr, kr);
+                dc.DrawRoundedRectangle(White, null, lower, ph / 2, ph / 2);
+                dc.DrawEllipse(Ink1, null, new Point(lower.Right - ph / 2, lower.Top + ph / 2), kr, kr);
                 return;
 
             case ItemKind.Media:

@@ -31,6 +31,56 @@ interface ICompositorDesktopInterop
     void CreateDesktopWindowTarget(IntPtr hwnd, bool isTopmost, [MarshalAs(UnmanagedType.IInspectable)] out object target);
 }
 
+// Core Audio (volume, mute, devices). Only the vtable slots we call are declared, in order.
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator
+{
+    [PreserveSig] int EnumAudioEndpoints(int flow, int stateMask, out IMMDeviceCollection devices);
+    [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+}
+
+[ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceCollection
+{
+    void GetCount(out int count);
+    void Item(int index, out IMMDevice device);
+}
+
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice
+{
+    void Activate(ref Guid iid, int ctx, IntPtr activation, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+    void OpenPropertyStore(int access, out IPropertyStore store);
+    void GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+}
+
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume
+{
+    void RegisterControlChangeNotify(IntPtr notify);
+    void UnregisterControlChangeNotify(IntPtr notify);
+    void GetChannelCount(out int count);
+    void SetMasterVolumeLevel(float db, ref Guid ctx);
+    void SetMasterVolumeLevelScalar(float level, ref Guid ctx);
+    void GetMasterVolumeLevel(out float db);
+    void GetMasterVolumeLevelScalar(out float level);
+    void SetChannelVolumeLevel(int ch, float db, ref Guid ctx);
+    void SetChannelVolumeLevelScalar(int ch, float level, ref Guid ctx);
+    void GetChannelVolumeLevel(int ch, out float db);
+    void GetChannelVolumeLevelScalar(int ch, out float level);
+    void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
+    void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+}
+
+// shortcut: undocumented, but it's what Windows' own sound settings use (and EarTrumpet, SoundSwitch); if a future build drops it, switching output fails soft
+[ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPolicyConfig
+{
+    void GetMixFormat(); void GetDeviceFormat(); void ResetDeviceFormat(); void SetDeviceFormat(); void GetProcessingPeriod();
+    void SetProcessingPeriod(); void GetShareMode(); void SetShareMode(); void GetPropertyValue(); void SetPropertyValue();
+    [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
+}
+
 static class N
 {
     public const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
@@ -123,6 +173,10 @@ static class N
     [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(int msg, ref APPBARDATA data);
     [DllImport("ole32.dll")] public static extern int PropVariantClear(ref PROPVARIANT v);
     [DllImport("CoreMessaging.dll")] public static extern int CreateDispatcherQueueController(DQO options, [MarshalAs(UnmanagedType.IInspectable)] out object controller);
+    [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+    [DllImport("user32.dll")] public static extern bool LockWorkStation();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, int msg, IntPtr w, string l, int flags, int timeout, out IntPtr result);
+    [DllImport("ntdll.dll")] public static extern int NtQueryWnfStateData(ref ulong name, IntPtr type, IntPtr scope, out uint stamp, byte[] buf, ref uint size);
 
     public static string WindowText(IntPtr h) { var sb = new StringBuilder(256); GetWindowText(h, sb, sb.Capacity); return sb.ToString(); }
     public static string ClassOf(IntPtr h) { var sb = new StringBuilder(256); GetClassName(h, sb, sb.Capacity); return sb.ToString(); }

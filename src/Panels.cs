@@ -78,7 +78,7 @@ static class Widgets
     static void Post(Action a) { var app = Application.Current; if (app != null) app.Dispatcher.BeginInvoke(a); }
 
     // The split system .winmd files don't match the BCL's WinRT await helpers, so complete operations by hand.
-    static Task<T> Await<T>(Windows.Foundation.IAsyncOperation<T> op)
+    public static Task<T> Await<T>(Windows.Foundation.IAsyncOperation<T> op)
     {
         var tcs = new TaskCompletionSource<T>();
         op.Completed = (o, status) =>
@@ -89,6 +89,21 @@ static class Widgets
         };
         return tcs.Task;
     }
+
+    public static Task Await(Windows.Foundation.IAsyncAction op)
+    {
+        var tcs = new TaskCompletionSource<bool>();
+        op.Completed = (o, status) =>
+        {
+            if (status == Windows.Foundation.AsyncStatus.Completed) tcs.TrySetResult(true);
+            else if (status == Windows.Foundation.AsyncStatus.Error) tcs.TrySetException(o.ErrorCode);
+            else tcs.TrySetCanceled();
+        };
+        return tcs.Task;
+    }
+
+    // The Control Center shows Now Playing even when the dock has no media widget.
+    public static void WantMedia() { if (mgr == null && !mediaStarting) StartMedia(); }
 
     static async void StartMedia()
     {
@@ -154,42 +169,90 @@ static class Widgets
     public static async void Previous() { try { if (session != null) await Await(session.TrySkipPreviousAsync()); } catch { } }
 }
 
+class PanelStyle
+{
+    public double Radius = 22, Tint = 0.5;
+    public Thickness Padding = new Thickness(18, 16, 18, 16);
+    public bool Fluid; // the card springs to new heights as its content changes
+}
+
+// Measures its content at its natural height and reports changes, so the panel can animate to it.
+class FluidHost : Decorator
+{
+    public double Natural;
+    public event Action Resized = delegate { };
+
+    public FluidHost() { ClipToBounds = true; }
+
+    protected override Size MeasureOverride(Size c)
+    {
+        Child.Measure(new Size(c.Width, double.PositiveInfinity));
+        var d = Child.DesiredSize;
+        if (d.Height != Natural) { Natural = d.Height; Resized(); }
+        return new Size(d.Width, Math.Min(d.Height, c.Height));
+    }
+
+    protected override Size ArrangeOverride(Size s) { Child.Arrange(new Rect(0, 0, s.Width, Math.Max(s.Height, Natural))); return s; }
+}
+
 // A floating glass card that springs open from a dock icon and closes when it loses focus.
 class GlassPanel : Window
 {
-    const double M = 18, Radius = 22;
+    const double M = 18;
+    readonly PanelStyle st;
     readonly Glass glass;
     readonly Grid card;
+    readonly GlassBackdrop backdrop;
+    readonly FluidHost fluid;
     readonly ScaleTransform zoom = new ScaleTransform(1, 1);
     readonly Animator anim;
     readonly N.RECT anchor;
     readonly Edge edge;
     readonly MonitorInfo mon;
-    Anim open = new Anim(0);
+    Anim open = new Anim(0), height;
+    double anchorY; // icon centre, in window DIPs
     IntPtr hwnd;
     bool closing, closed;
     public event Action Done = delegate { };
+    public Func<bool> Back; // Escape goes back first when this returns true
 
-    public GlassPanel(FrameworkElement content, N.RECT anchorPx, Edge edge, MonitorInfo mon)
+    public GlassPanel(FrameworkElement content, N.RECT anchorPx, Edge edge, MonitorInfo mon, PanelStyle style = null)
     {
         this.anchor = anchorPx; this.edge = edge; this.mon = mon;
+        st = style ?? new PanelStyle();
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
         Topmost = true; ShowInTaskbar = false; ResizeMode = ResizeMode.NoResize; Title = "Liquid Dock";
         glass = Glass.Create(true);
         if (glass != null) new WindowInteropHelper(this).Owner = glass.Hwnd;
         card = new Grid { Margin = new Thickness(M), RenderTransform = zoom, Opacity = 0 };
         card.RenderTransformOrigin = edge == Edge.Bottom ? new Point(0.5, 1) : edge == Edge.Top ? new Point(0.5, 0) : edge == Edge.Left ? new Point(0, 0.5) : new Point(1, 0.5);
-        card.Children.Add(new GlassBackdrop { Radius = Radius, MinTint = 0.5, BlurBehind = glass != null });
-        card.Children.Add(new Border { Padding = new Thickness(18, 16, 18, 16), Child = content });
+        backdrop = new GlassBackdrop { Radius = st.Radius, MinTint = st.Tint, BlurBehind = glass != null };
+        card.Children.Add(backdrop);
+        if (st.Fluid) fluid = new FluidHost { Child = content };
+        card.Children.Add(new Border { Padding = st.Padding, Child = fluid ?? (UIElement)content });
         card.SetResourceReference(TextElement.ForegroundProperty, "Text");
         Content = card;
         card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Width = Math.Ceiling(card.DesiredSize.Width + 2 * M);
         Height = Math.Ceiling(card.DesiredSize.Height + 2 * M);
+        if (fluid != null)
+        {
+            // The window covers all the room the card may grow into; its empty part is transparent and lets clicks through.
+            double room = (edge == Edge.Bottom ? anchor.Top - mon.Work.Top : edge == Edge.Top ? mon.Work.Bottom - anchor.Bottom : mon.Work.Height) / mon.Scale - 12;
+            Height = Math.Max(Height, Math.Floor(Math.Min(room, 940)));
+            card.VerticalAlignment = edge == Edge.Bottom ? VerticalAlignment.Bottom : VerticalAlignment.Top; // side docks: Render keeps it level with the icon
+            anchorY = Height / 2;
+            height = new Anim(fluid.Natural);
+            card.Height = CardHeight;
+            fluid.Resized += () => { height.T = fluid.Natural; anim.Kick(); };
+        }
         anim = new Animator(Step, Render);
+        Action restyle = backdrop.InvalidateVisual; // light/dark can change while the panel is open
+        App.SettingsChanged += restyle;
+        Closed += delegate { App.SettingsChanged -= restyle; };
         SourceInitialized += delegate { hwnd = new WindowInteropHelper(this).Handle; Place(); };
         Deactivated += delegate { Dismiss(); };
-        PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) Dismiss(); };
+        PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { if (Back == null || !Back()) Dismiss(); e.Handled = true; } };
         Loaded += delegate
         {
             open.T = 1; anim.Kick();
@@ -209,6 +272,7 @@ class GlassPanel : Window
         else { x = anchor.Left - w + m - gap; y = cy - h / 2; }
         x = Math.Max(mon.Work.Left - m, Math.Min(mon.Work.Right - w + m, x));
         y = Math.Max(mon.Work.Top - m, Math.Min(mon.Work.Bottom - h + m, y));
+        anchorY = (cy - y) / k;
         N.SetWindowPos(hwnd, IntPtr.Zero, x, y, w, h, N.SWP_NOZORDER | N.SWP_NOACTIVATE);
         if (glass != null)
         {
@@ -225,9 +289,12 @@ class GlassPanel : Window
         anim.Kick();
     }
 
+    double CardHeight { get { return Math.Max(0, height.X) + st.Padding.Top + st.Padding.Bottom; } }
+
     bool Step(double dt)
     {
         bool busy = Motion.Run(ref open, dt, App.S);
+        if (fluid != null) busy |= Motion.Run(ref height, dt, App.S);
         if (closing && Math.Abs(open.X) < 0.02 && !closed)
         {
             closed = true;
@@ -242,11 +309,23 @@ class GlassPanel : Window
         double x = open.X, s = 0.9 + 0.1 * x, a = Math.Max(0, Math.Min(1, x));
         zoom.ScaleX = zoom.ScaleY = s;
         card.Opacity = a;
-        if (glass == null || card.ActualWidth == 0) return;
+        double w = card.ActualWidth, h = card.ActualHeight, top = M;
+        if (fluid != null)
+        {
+            h = CardHeight;
+            card.Height = h;
+            if (edge == Edge.Bottom) top = Height - M - h;
+            else if (edge == Edge.Left || edge == Edge.Right)
+            {
+                top = Math.Max(M, Math.Min(Height - M - h, anchorY - h / 2));
+                card.Margin = new Thickness(M, top, M, 0);
+            }
+        }
+        if (glass == null || w == 0) return;
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var o = new Point(M + card.ActualWidth * card.RenderTransformOrigin.X, M + card.ActualHeight * card.RenderTransformOrigin.Y);
-        var r = new Rect(o.X + (M - o.X) * s, o.Y + (M - o.Y) * s, card.ActualWidth * s, card.ActualHeight * s);
-        glass.Update(r, Radius * s, dpi, a, true);
+        var o = new Point(M + w * card.RenderTransformOrigin.X, top + h * card.RenderTransformOrigin.Y);
+        var r = new Rect(o.X + (M - o.X) * s, o.Y + (top - o.Y) * s, w * s, h * s);
+        glass.Update(r, st.Radius * s, dpi, a, true);
     }
 }
 

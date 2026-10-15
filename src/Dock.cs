@@ -339,6 +339,11 @@ class Dock : Window
             case ItemKind.Clock: OpenPanel(it, PanelContent.Clock()); break;
             case ItemKind.Battery: OpenPanel(it, PanelContent.Battery()); break;
             case ItemKind.Media: OpenPanel(it, PanelContent.Media()); break;
+            case ItemKind.ControlCenter:
+                if (panelItem == it) { ClosePanel(); break; }
+                var cc = new ControlCenterView(ClosePanel);
+                OpenPanel(it, cc, ControlCenterView.PanelLook(), cc.Back);
+                break;
         }
     }
 
@@ -362,7 +367,7 @@ class Dock : Window
         catch (Exception e) { MessageBox.Show("Couldn't open " + it.Name + ".\n\n" + e.Message, "Liquid Dock", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
-    void OpenPanel(DockItem it, FrameworkElement content)
+    void OpenPanel(DockItem it, FrameworkElement content, PanelStyle style = null, Func<bool> back = null)
     {
         if (panel != null)
         {
@@ -370,7 +375,7 @@ class Dock : Window
             panel.Dismiss();
             if (same) return;
         }
-        var p = new GlassPanel(content, ToScreen(Core.ItemRect(it)), Core.Edge, mon);
+        var p = new GlassPanel(content, ToScreen(Core.ItemRect(it)), Core.Edge, mon, style) { Back = back };
         panel = p; panelItem = it;
         p.Done += () => { if (panel == p) { panel = null; panelItem = null; UpdateHide(); } };
         p.Show();
@@ -452,6 +457,11 @@ class Dock : Window
                     Add(m, "Show Line", () => { it.Spec.Line = !it.Spec.Line; App.Changed(); }, it.Spec.Line);
                     Add(m, "Remove Divider", () => Remove(it));
                     break;
+                case ItemKind.ControlCenter:
+                    Add(m, "Open", () => Click(it));
+                    Add(m, "Edit Controls…", () => App.OpenSettings("Control Center"));
+                    Add(m, "Remove from Dock", () => Remove(it));
+                    break;
                 case ItemKind.Media:
                     Add(m, Widgets.Playing ? "Pause" : "Play", Widgets.PlayPause);
                     Add(m, "Next Track", Widgets.Next);
@@ -471,6 +481,7 @@ class Dock : Window
         Add(add, "Clock", () => Insert(it, ItemKind.Clock));
         Add(add, "Battery", () => Insert(it, ItemKind.Battery));
         Add(add, "Now Playing", () => Insert(it, ItemKind.Media));
+        Add(add, "Control Center", () => Insert(it, ItemKind.ControlCenter));
         var posMenu = Add(m, "Position on Screen", null);
         var pos = S.Pos(mon.Id);
         foreach (Edge e in new[] { Edge.Left, Edge.Bottom, Edge.Right, Edge.Top })

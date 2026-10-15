@@ -127,6 +127,43 @@
     <Setter Property="Padding" Value="6,8"/>
     <Setter Property="Margin" Value="2"/>
   </Style>
+  <!-- Control Center: a button that is only its content (the content draws its own states) -->
+  <Style x:Key="Plain" TargetType="ButtonBase">
+    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ButtonBase"><ContentPresenter/></ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <!-- Full-width list row: hover highlight and a keyboard focus ring -->
+  <Style x:Key="Row" TargetType="Button">
+    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Padding" Value="8,6"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="Button">
+        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.5" CornerRadius="9" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.6"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <!-- Keyboard focus rings (WPF shows these only when focus came from the keyboard) -->
+  <Style x:Key="CcFocus">
+    <Setter Property="Control.Template"><Setter.Value>
+      <ControlTemplate><Border Margin="-3" BorderThickness="2" CornerRadius="999" BorderBrush="{DynamicResource Accent}"/></ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="CcFocusRow">
+    <Setter Property="Control.Template"><Setter.Value>
+      <ControlTemplate><Border BorderThickness="2" CornerRadius="9" BorderBrush="{DynamicResource Accent}"/></ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
   <Style x:Key="Light" TargetType="Button">
     <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template"><Setter.Value>
@@ -159,6 +196,26 @@
         <ControlTemplate.Triggers>
           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <Style TargetType="PasswordBox">
+    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+    <Setter Property="Background" Value="{DynamicResource Field}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource CardStroke}"/>
+    <Setter Property="CaretBrush" Value="{DynamicResource Text}"/>
+    <Setter Property="SelectionBrush" Value="{DynamicResource Accent}"/>
+    <Setter Property="Padding" Value="7,4"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="PasswordBox">
+        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="7">
+          <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
   </Style>
