@@ -148,6 +148,14 @@ class Dock : Window
     }
 
     // ---------- settings ----------
+    public void RefreshLanguage()
+    {
+        if (panel != null) panel.Dismiss();
+        ghost.RefreshLanguage();
+        if (hwnd != IntPtr.Zero) RegisterHotkeys();
+        ApplySettings();
+    }
+
     public void ApplySettings()
     {
         Topmost = S.AlwaysOnTop;
@@ -157,7 +165,7 @@ class Dock : Window
         if (S.Maximized != MaximizedMode.Hide) obscured = false;
         Core.SyncSpecs();
         Place();
-        if (hwnd != IntPtr.Zero && hotkeysFor != S.ToggleHotkey + "|" + S.SettingsHotkey) RegisterHotkeys();
+        if (hwnd != IntPtr.Zero && hotkeysFor != S.ToggleHotkey + "|" + S.SettingsHotkey + "|" + S.LauncherHotkey) RegisterHotkeys();
         Widgets.Ensure(S.Items.Select(i => i.Kind));
         SyncTaskbar();
         UpdateHide();
@@ -168,7 +176,7 @@ class Dock : Window
     {
         appbar.Remove();
         Taskbar.Restore();
-        if (hwnd != IntPtr.Zero) { N.UnregisterHotKey(hwnd, 1); N.UnregisterHotKey(hwnd, 2); }
+        if (hwnd != IntPtr.Zero) { N.UnregisterHotKey(hwnd, 1); N.UnregisterHotKey(hwnd, 2); N.UnregisterHotKey(hwnd, 3); }
         if (panel != null) panel.Close();
     }
 
@@ -227,6 +235,12 @@ class Dock : Window
     N.RECT ToScreen(Rect r)
     {
         return new N.RECT { Left = placed.Left + (int)(r.Left * dpi), Top = placed.Top + (int)(r.Top * dpi), Right = placed.Left + (int)(r.Right * dpi), Bottom = placed.Top + (int)(r.Bottom * dpi) };
+    }
+
+    internal StartDockAnchor StartAnchor()
+    {
+        return mon == null || Core.ShownGlassRect.IsEmpty || Core.ShownGlassRect.Width <= 0 || Core.ShownGlassRect.Height <= 0 ?
+            null : new StartDockAnchor(mon.Work, ToScreen(Core.ShownGlassRect), Core.Edge, mon.Scale, S.StartWidth, S.StartHeight, S.StartDockGap);
     }
 
     // ---------- polling: displays, theme, fullscreen, intellihide, running apps ----------
@@ -297,26 +311,29 @@ class Dock : Window
     // ---------- hotkeys & window messages ----------
     void RegisterHotkeys()
     {
-        N.UnregisterHotKey(hwnd, 1); N.UnregisterHotKey(hwnd, 2);
+        N.UnregisterHotKey(hwnd, 1); N.UnregisterHotKey(hwnd, 2); N.UnregisterHotKey(hwnd, 3);
         HotkeyStatus = "";
-        hotkeysFor = S.ToggleHotkey + "|" + S.SettingsHotkey;
+        hotkeysFor = S.ToggleHotkey + "|" + S.SettingsHotkey + "|" + S.LauncherHotkey;
         Register(1, S.ToggleHotkey);
         Register(2, S.SettingsHotkey);
+        Register(3, S.LauncherHotkey);
     }
 
     void Register(int id, string text)
     {
         int mods, vk;
         if (string.IsNullOrWhiteSpace(text)) return;
-        if (!Hotkey.TryParse(text, out mods, out vk)) HotkeyStatus += text + " isn't a valid shortcut. ";
-        else if (!N.RegisterHotKey(hwnd, id, mods, vk)) HotkeyStatus += text + " is already used by another app. ";
+        if (!Hotkey.TryParse(text, out mods, out vk)) HotkeyStatus += text + Loc.T(" isn't a valid shortcut. ");
+        else if (!N.RegisterHotKey(hwnd, id, mods, vk)) HotkeyStatus += text + Loc.T(" is already used by another app. ");
     }
 
     IntPtr WndProc(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
     {
         if (msg == N.WM_HOTKEY)
         {
-            if (w.ToInt32() == 1) ToggleHidden(); else App.OpenSettings(null);
+            if (w.ToInt32() == 1) ToggleHidden();
+            else if (w.ToInt32() == 3) App.ToggleLauncher();
+            else if (w.ToInt32() == 2) App.OpenSettings(null);
             handled = true;
         }
         else if (msg == AppBar.Message)
@@ -336,6 +353,7 @@ class Dock : Window
         {
             case ItemKind.App: ClickApp(it); break;
             case ItemKind.Folder: OpenPanel(it, PanelContent.Stack(it.Spec, ClosePanel)); break;
+            case ItemKind.Launcher: ClosePanel(); App.ToggleLauncher(); break;
             case ItemKind.Clock: OpenPanel(it, PanelContent.Clock()); break;
             case ItemKind.Battery: OpenPanel(it, PanelContent.Battery()); break;
             case ItemKind.Media: OpenPanel(it, PanelContent.Media()); break;
@@ -364,7 +382,7 @@ class Dock : Window
             Shell.Launch(it.Path);
             if (!it.Running && S.Bounce && S.Animations) { it.Bounce = 0; anim.Kick(); }
         }
-        catch (Exception e) { MessageBox.Show("Couldn't open " + it.Name + ".\n\n" + e.Message, "Liquid Dock", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception e) { MessageBox.Show(Loc.T("Couldn't open ") + it.Name + ".\n\n" + e.Message, "Liquid Dock", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     void OpenPanel(DockItem it, FrameworkElement content, PanelStyle style = null, Func<bool> back = null)
@@ -408,16 +426,27 @@ class Dock : Window
         return mi;
     }
 
-    void Insert(DockItem after, ItemKind kind)
-    {
-        int at = after != null && after.Pinned ? S.Items.IndexOf(after.Spec) + 1 : S.Items.Count;
-        var spec = new ItemSpec { Kind = kind };
-        if (kind == ItemKind.Folder) { spec.Name = "Folder"; spec.Children = new List<ItemSpec>(); }
-        S.Items.Insert(Math.Max(0, Math.Min(at, S.Items.Count)), spec);
-        App.Changed();
-    }
-
     void Remove(DockItem it) { if (it.Spec != null) { S.Items.Remove(it.Spec); App.Changed(); } }
+
+    void EndApplication(string name, IList<IntPtr> windows)
+    {
+        var targets = EndTask.ForWindows(windows);
+        if (targets.Count == 0)
+        {
+            MessageBox.Show(this, Loc.T("No eligible app process is running. Shared Windows processes are not ended."),
+                Loc.T("End task"), MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var answer = MessageBox.Show(this,
+            Loc.F("Force close “{0}”? This ends the selected app process and may close all of its windows. Unsaved changes may be lost.", name),
+            Loc.T("End task"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        int failed = targets.Count(target => !EndTask.TryEnd(target));
+        if (failed > 0)
+            MessageBox.Show(this, Loc.F("Could not end {0} of {1} processes. They may have already closed, or Windows denied access.", failed, targets.Count),
+                Loc.T("End task"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        Poll();
+    }
 
     void ShowMenu(DockItem it)
     {
@@ -437,64 +466,54 @@ class Dock : Window
                         }
                         m.Items.Add(new Separator());
                     }
-                    Add(m, it.Running ? "New Window" : "Open", () => Launch(it));
-                    Add(m, "Keep in Dock", () =>
+                    Add(m, it.Running && !it.Keys.Contains(Apps.SettingsApplicationPath) ? Loc.T("New Window") : Loc.T("Open"), () =>
+                    {
+                        if (it.Running && it.Keys.Contains(Apps.SettingsApplicationPath)) Apps.Focus(it.Windows[0]);
+                        else Launch(it);
+                    });
+                    Add(m, Loc.T("Keep in Dock"), () =>
                     {
                         if (it.Pinned) S.Items.Remove(it.Spec);
                         else S.Items.Add(new ItemSpec { Kind = ItemKind.App, Path = it.Path });
                         App.Changed();
                     }, it.Pinned);
-                    if (Shell.IsFile(it.Path)) Add(m, "Show in File Explorer", () => Process.Start("explorer.exe", "/select,\"" + it.Path + "\""));
+                    if (Shell.IsFile(it.Path)) Add(m, Loc.T("Show in File Explorer"), () => Process.Start("explorer.exe", "/select,\"" + it.Path + "\""));
                     var wins = it.Windows.ToList();
-                    if (wins.Count > 0) Add(m, wins.Count > 1 ? "Close " + wins.Count + " Windows" : "Quit", () => { foreach (var h in wins) N.PostMessage(h, N.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); });
+                    if (wins.Count > 0) Add(m, wins.Count > 1 ? Loc.F("Close {0} windows", wins.Count) : Loc.T("Quit"), () => { foreach (var h in wins) N.PostMessage(h, N.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); });
+                    if (wins.Count > 0 && !it.Keys.Contains(Apps.SettingsApplicationPath))
+                        Add(m, Loc.T("End task…"), () => Dispatcher.BeginInvoke(new Action(() => EndApplication(it.Name, wins))));
                     break;
                 case ItemKind.Folder:
-                    Add(m, "Open", () => Click(it));
-                    Add(m, "Edit in Settings…", () => App.OpenSettings("Items"));
-                    Add(m, "Remove from Dock", () => Remove(it));
+                    Add(m, Loc.T("Open"), () => Click(it));
+                    Add(m, Loc.T("Edit in Settings…"), () => App.OpenSettings("Items"));
+                    Add(m, Loc.T("Remove from Dock"), () => Remove(it));
                     break;
                 case ItemKind.Divider:
-                    Add(m, "Show Line", () => { it.Spec.Line = !it.Spec.Line; App.Changed(); }, it.Spec.Line);
-                    Add(m, "Remove Divider", () => Remove(it));
+                    Add(m, Loc.T("Show Line"), () => { it.Spec.Line = !it.Spec.Line; App.Changed(); }, it.Spec.Line);
+                    Add(m, Loc.T("Remove Divider"), () => Remove(it));
                     break;
                 case ItemKind.ControlCenter:
-                    Add(m, "Open", () => Click(it));
-                    Add(m, "Edit Controls…", () => App.OpenSettings("Control Center"));
-                    Add(m, "Remove from Dock", () => Remove(it));
+                    Add(m, Loc.T("Open"), () => Click(it));
+                    Add(m, Loc.T("Edit Controls…"), () => App.OpenSettings("Control Center"));
+                    Add(m, Loc.T("Remove from Dock"), () => Remove(it));
                     break;
                 case ItemKind.Media:
-                    Add(m, Widgets.Playing ? "Pause" : "Play", Widgets.PlayPause);
-                    Add(m, "Next Track", Widgets.Next);
-                    Add(m, "Previous Track", Widgets.Previous);
-                    Add(m, "Remove from Dock", () => Remove(it));
+                    Add(m, Widgets.Playing ? Loc.T("Pause") : Loc.T("Play"), Widgets.PlayPause);
+                    Add(m, Loc.T("Next Track"), Widgets.Next);
+                    Add(m, Loc.T("Previous Track"), Widgets.Previous);
+                    Add(m, Loc.T("Remove from Dock"), () => Remove(it));
                     break;
                 default:
-                    Add(m, "Open", () => Click(it));
-                    Add(m, "Remove from Dock", () => Remove(it));
+                    Add(m, Loc.T("Open"), () => Click(it));
+                    Add(m, Loc.T("Remove from Dock"), () => Remove(it));
                     break;
             }
             m.Items.Add(new Separator());
         }
-        var add = Add(m, "Add to Dock", null);
-        Add(add, "Divider", () => Insert(it, ItemKind.Divider));
-        Add(add, "Folder", () => Insert(it, ItemKind.Folder));
-        Add(add, "Clock", () => Insert(it, ItemKind.Clock));
-        Add(add, "Battery", () => Insert(it, ItemKind.Battery));
-        Add(add, "Now Playing", () => Insert(it, ItemKind.Media));
-        Add(add, "Control Center", () => Insert(it, ItemKind.ControlCenter));
-        var posMenu = Add(m, "Position on Screen", null);
-        var pos = S.Pos(mon.Id);
-        foreach (Edge e in new[] { Edge.Left, Edge.Bottom, Edge.Right, Edge.Top })
-        {
-            var ed = e;
-            Add(posMenu, ed.ToString(), () => { pos.Edge = ed; App.Changed(); }, pos.Edge == ed);
-        }
-        Add(m, "Magnification", () => { S.Magnify = !S.Magnify; App.Changed(); }, S.Magnify);
-        Add(m, "Automatically Hide and Show", () => { S.AutoHide = !S.AutoHide; App.Changed(); }, S.AutoHide);
-        Add(m, "Dock Settings…", () => App.OpenSettings(null));
+        Add(m, Loc.T("Dock Settings…"), () => App.OpenSettings(null));
         m.Items.Add(new Separator());
-        Add(m, "Hide Dock" + (S.ToggleHotkey != "" ? "   (" + S.ToggleHotkey + ")" : ""), ToggleHidden);
-        Add(m, "Quit Liquid Dock", App.Quit);
+        Add(m, Loc.T("Hide Dock") + (S.ToggleHotkey != "" ? "   (" + S.ToggleHotkey + ")" : ""), ToggleHidden);
+        Add(m, Loc.T("Quit Liquid Dock"), App.Quit);
         m.Closed += delegate { Core.MenuOpen = false; anim.Kick(); UpdateHide(); };
         Core.MenuOpen = true;
         anim.Kick();
@@ -521,6 +540,8 @@ class Ghost : Window
     IntPtr hwnd;
     double size;
 
+    public void RefreshLanguage() { ((TextBlock)tag.Child).Text = Loc.T("Remove"); }
+
     public Ghost()
     {
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true;
@@ -529,7 +550,7 @@ class Ghost : Window
         {
             CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 2, 10, 3), Margin = new Thickness(0, 0, 0, 6),
             Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x2A, 0x2A, 0x2D)), HorizontalAlignment = HorizontalAlignment.Center,
-            Visibility = Visibility.Hidden, Child = new TextBlock { Text = "Remove", Foreground = Brushes.White, FontSize = 12 }
+            Visibility = Visibility.Hidden, Child = new TextBlock { Text = Loc.T("Remove"), Foreground = Brushes.White, FontSize = 12 }
         };
         var panel = new StackPanel { RenderTransform = zoom, RenderTransformOrigin = new Point(0.5, 0.7) };
         panel.Children.Add(tag); panel.Children.Add(tile);

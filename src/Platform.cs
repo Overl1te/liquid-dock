@@ -80,6 +80,13 @@ static class Shell
         ImageSource cached;
         if (path == null) return null;
         if (icons.TryGetValue(path, out cached)) return cached;
+        var img = LoadIcon(path, 256);
+        icons[path] = img;
+        return img;
+    }
+
+    internal static ImageSource LoadIcon(string path, int size)
+    {
         ImageSource img = null;
         var si = Item(path);
         if (si != null)
@@ -87,13 +94,12 @@ static class Shell
             try
             {
                 IntPtr hb;
-                ((IShellItemImageFactory)si).GetImage(new N.SIZE { cx = 256, cy = 256 }, 0x4 /* SIIGBF_ICONONLY */, out hb);
+                ((IShellItemImageFactory)si).GetImage(new N.SIZE { cx = size, cy = size }, 0x4 /* SIIGBF_ICONONLY */, out hb);
                 try { img = ToBitmap(hb); } finally { N.DeleteObject(hb); }
             }
             catch { }
             finally { Marshal.ReleaseComObject(si); }
         }
-        icons[path] = img; // misses are cached too, so a missing app isn't re-probed every frame
         return img;
     }
 
@@ -145,6 +151,7 @@ static class Apps
 {
     static readonly Dictionary<uint, string[]> procCache = new Dictionary<uint, string[]>();
     static readonly uint myPid = (uint)Process.GetCurrentProcess().Id;
+    internal static readonly string SettingsApplicationPath = Process.GetCurrentProcess().MainModule.FileName;
 
     // Same rules Alt+Tab uses: visible, unowned, not a tool window, not cloaked, has a title.
     static bool IsAppWindow(IntPtr h)
@@ -232,6 +239,17 @@ static class Apps
             return true;
         }, IntPtr.Zero);
         foreach (var pid in procCache.Keys.Where(p => !seen.Contains(p)).ToList()) procCache.Remove(pid);
+
+        // Keep buttons for internal surfaces out of the dock. The real Settings window is the one exception.
+        var settings = App.SettingsWin;
+        IntPtr settingsHandle = settings == null ? IntPtr.Zero : settings.DockWindowHandle;
+        if (settingsHandle != IntPtr.Zero && N.IsWindowVisible(settingsHandle))
+        {
+            var entry = new AppGroup { Path = SettingsApplicationPath };
+            entry.Keys.Add(SettingsApplicationPath);
+            entry.Windows.Add(settingsHandle);
+            groups[SettingsApplicationPath] = entry;
+        }
         return groups.Values.ToList();
     }
 
@@ -286,7 +304,7 @@ static class Monitors
         }, IntPtr.Zero);
         list = list.OrderBy(m => m.Bounds.Left).ThenBy(m => m.Bounds.Top).ToList();
         for (int i = 0; i < list.Count; i++)
-            list[i].Label = "Display " + (i + 1) + "  ·  " + list[i].Bounds.Width + " × " + list[i].Bounds.Height + (list[i].Primary ? "  ·  Primary" : "");
+            list[i].Label = Loc.T("Display ") + (i + 1) + "  ·  " + list[i].Bounds.Width + " × " + list[i].Bounds.Height + (list[i].Primary ? Loc.T("  ·  Primary") : "");
         return list;
     }
 

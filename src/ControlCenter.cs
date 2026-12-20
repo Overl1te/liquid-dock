@@ -27,9 +27,12 @@ using Windows.Security.Credentials;
 
 class CcModule
 {
-    public readonly string Id, Name, Glyph, Help;
+    public readonly string Id, Glyph;
+    readonly string name, help;
+    public string Name { get { return Loc.T(name); } }
+    public string Help { get { return Loc.T(help); } }
     public readonly int W, H; // size in grid cells
-    public CcModule(string id, string name, string glyph, int w, int h, string help) { Id = id; Name = name; Glyph = glyph; W = w; H = h; Help = help; }
+    public CcModule(string id, string name, string glyph, int w, int h, string help) { Id = id; this.name = name; Glyph = glyph; W = w; H = h; this.help = help; }
 }
 
 static class ControlCenter
@@ -61,12 +64,12 @@ static class ControlCenter
     {
         switch (id)
         {
-            case "wifi": return Sys.RadiosLoaded && Sys.Wifi == null ? "No Wi-Fi adapter found." : null;
-            case "bluetooth": return Sys.RadiosLoaded && Sys.Bluetooth == null ? "No Bluetooth adapter found." : null;
-            case "display": return Sys.BrightnessKnown && Sys.Brightness < 0 ? "This display's brightness can't be set from Windows." : null;
-            case "sound": return Sys.Volume < 0 ? "No speakers or headphones found." : null;
-            case "mic": return Sys.HasMic ? null : "No microphone found.";
-            case "battery": return Widgets.HasBattery ? null : "This PC has no battery.";
+            case "wifi": return Sys.RadiosLoaded && Sys.Wifi == null ? Loc.T("No Wi-Fi adapter found.") : null;
+            case "bluetooth": return Sys.RadiosLoaded && Sys.Bluetooth == null ? Loc.T("No Bluetooth adapter found.") : null;
+            case "display": return Sys.BrightnessKnown && Sys.Brightness < 0 ? Loc.T("This display's brightness can't be set from Windows.") : null;
+            case "sound": return Sys.Volume < 0 ? Loc.T("No speakers or headphones found.") : null;
+            case "mic": return Sys.HasMic ? null : Loc.T("No microphone found.");
+            case "battery": return Widgets.HasBattery ? null : Loc.T("This PC has no battery.");
             default: return null;
         }
     }
@@ -358,7 +361,7 @@ static class Sys
         var key = new N.PROPERTYKEY { fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), pid = 14 }; // PKEY_Device_FriendlyName
         N.PROPVARIANT v;
         ps.GetValue(ref key, out v);
-        try { return v.vt == 31 /* VT_LPWSTR */ ? Marshal.PtrToStringUni(v.p) : "Speakers"; }
+        try { return v.vt == 31 /* VT_LPWSTR */ ? Marshal.PtrToStringUni(v.p) : Loc.T("Speakers"); }
         finally { N.PropVariantClear(ref v); }
     }
 
@@ -701,9 +704,9 @@ class ControlCenterView : Grid
             grid.Children.Add(el);
         }
         var root = new StackPanel { Width = FullWidth };
-        if (mods.Count == 0) root.Children.Add(Hint("No controls are turned on."));
+        if (mods.Count == 0) root.Children.Add(Hint(Loc.T("No controls are turned on.")));
         root.Children.Add(grid);
-        var edit = new Button { Content = "Edit Controls…", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, -4), Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+        var edit = new Button { Content = Loc.T("Edit Controls…"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, -4), Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
         edit.SetResourceReference(StyleProperty, "Row");
         edit.SetResourceReference(FocusVisualStyleProperty, "CcFocusRow");
         edit.SetResourceReference(Control.ForegroundProperty, "Text2");
@@ -717,17 +720,17 @@ class ControlCenterView : Grid
         switch (m.Id)
         {
             case "wifi":
-                return Pill(m, () => Sys.WifiOn, () => Sys.Wifi == null ? "…" : !Sys.WifiOn ? "Off" : Sys.Ssid ?? "Not connected",
+                return Pill(m, () => Sys.WifiOn, () => Sys.Wifi == null ? "…" : !Sys.WifiOn ? Loc.T("Off") : Sys.Ssid ?? Loc.T("Not connected"),
                     () => Sys.SetRadio(Sys.Wifi, !Sys.WifiOn), () => Open("wifi"), () => Sys.WifiOn ? "" : "", true);
             case "bluetooth":
-                return Pill(m, () => Sys.BtOn, () => Sys.Bluetooth == null ? "…" : Sys.BtOn ? "On" : "Off",
+                return Pill(m, () => Sys.BtOn, () => Sys.Bluetooth == null ? "…" : Sys.BtOn ? Loc.T("On") : Loc.T("Off"),
                     () => Sys.SetRadio(Sys.Bluetooth, !Sys.BtOn), () => Open("bluetooth"), null, true);
             case "focus":
                 Action notifications = () => { close(); Launch("ms-settings:notifications"); };
-                return Pill(m, () => Sys.Dnd() == true, () => { var d = Sys.Dnd(); return d == null ? "Notifications" : d.Value ? "Do Not Disturb" : "Off"; },
+                return Pill(m, () => Sys.Dnd() == true, () => { var d = Sys.Dnd(); return d == null ? Loc.T("Notifications") : d.Value ? Loc.T("Do Not Disturb") : Loc.T("Off"); },
                     notifications, null, null, false);
             case "darkmode":
-                return Pill(m, () => Sys.Dark, () => Sys.Dark ? "On" : "Off", () => Sys.SetDark(!Sys.Dark), null, null, true);
+                return Pill(m, () => Sys.Dark, () => Sys.Dark ? Loc.T("On") : Loc.T("Off"), () => Sys.SetDark(!Sys.Dark), null, null, true);
             case "battery":
                 Action power = () => { close(); Launch("ms-settings:batterysaver"); };
                 return Pill(m, () => false, BatteryText, power, null, BatteryGlyph, false);
@@ -750,10 +753,10 @@ class ControlCenterView : Grid
 
     static string BatteryText()
     {
-        if (!Widgets.HasBattery) return "AC power";
+        if (!Widgets.HasBattery) return Loc.T("AC power");
         string s = Widgets.Battery + "%";
-        if (Widgets.Charging) return s + (Widgets.Battery >= 100 ? " · Charged" : " · Charging");
-        return Widgets.MinutesLeft > 0 ? s + " · " + Widgets.MinutesLeft / 60 + "h " + Widgets.MinutesLeft % 60 + "m" : s;
+        if (Widgets.Charging) return s + (Widgets.Battery >= 100 ? Loc.T(" · Charged") : Loc.T(" · Charging"));
+        return Widgets.MinutesLeft > 0 ? s + " · " + Widgets.MinutesLeft / 60 + Loc.T("h ") + Widgets.MinutesLeft % 60 + Loc.T("m") : s;
     }
 
     static string BatteryGlyph()
@@ -784,7 +787,7 @@ class ControlCenterView : Grid
         {
             if (last == null) lit.Opacity = v ? 1 : 0; else Animate(lit, OpacityProperty, v ? 1 : 0, 220);
             last = v;
-            if (isToggle) AutomationProperties.SetItemStatus(b, v ? "On" : "Off");
+            if (isToggle) AutomationProperties.SetItemStatus(b, v ? Loc.T("On") : Loc.T("Off"));
         };
         b.Click += delegate
         {
@@ -824,7 +827,7 @@ class ControlCenterView : Grid
         g.Children.Add(circle);
         var bubble = Bubble(g, Cell / 2);
         var b = new Squish { Content = bubble };
-        AutomationProperties.SetName(b, open != null ? m.Name + " details" : m.Name);
+        AutomationProperties.SetName(b, open != null ? Loc.F("{0} details", m.Name) : m.Name);
         b.Click += delegate { (open ?? toggle)(); Refresh(); };
         b.MouseEnter += delegate { bubble.SetResourceReference(Border.BackgroundProperty, "CcTileHover"); };
         b.MouseLeave += delegate { bubble.SetResourceReference(Border.BackgroundProperty, "CcTile"); };
@@ -847,7 +850,7 @@ class ControlCenterView : Grid
         AutomationProperties.SetName(slider, name);
         slider.Moved += v => set(v);
         TextBlock lowGlyph;
-        FrameworkElement lowEl = lowClick != null ? (FrameworkElement)GlyphButton("", 28, "Mute", lowClick, out lowGlyph) : (lowGlyph = GlyphText("", 13, "Text2"));
+        FrameworkElement lowEl = lowClick != null ? (FrameworkElement)GlyphButton("", 28, Loc.T("Mute"), lowClick, out lowGlyph) : (lowGlyph = GlyphText("", 13, "Text2"));
         if (lowClick == null) lowGlyph.Width = 22;
         var row = new Grid();
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
@@ -858,7 +861,7 @@ class ControlCenterView : Grid
         if (open != null)
         {
             TextBlock ignore;
-            var more = GlyphButton("", 28, "Output device", open, out ignore);
+            var more = GlyphButton("", 28, Loc.T("Output device"), open, out ignore);
             ((Grid)more.Content).Children.Insert(0, Disc("CcOff"));
             more.Margin = new Thickness(4, 0, 0, 0);
             Grid.SetColumn(more, 3);
@@ -885,11 +888,11 @@ class ControlCenterView : Grid
         var title = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 9, 0, 0) };
         var artist = Small("");
         TextBlock playGlyph, ignore;
-        var play = GlyphButton("", 36, "Play", Widgets.PlayPause, out playGlyph);
+        var play = GlyphButton("", 36, Loc.T("Play"), Widgets.PlayPause, out playGlyph);
         var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom };
-        controls.Children.Add(GlyphButton("", 32, "Previous", Widgets.Previous, out ignore));
+        controls.Children.Add(GlyphButton("", 32, Loc.T("Previous"), Widgets.Previous, out ignore));
         controls.Children.Add(play);
-        controls.Children.Add(GlyphButton("", 32, "Next", Widgets.Next, out ignore));
+        controls.Children.Add(GlyphButton("", 32, Loc.T("Next"), Widgets.Next, out ignore));
         var g = new Grid { Margin = new Thickness(14, 14, 14, 8) };
         for (int i = 0; i < 4; i++) g.RowDefinitions.Add(new RowDefinition { Height = i < 3 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(title, 1); Grid.SetRow(artist, 2); Grid.SetRow(controls, 3);
@@ -905,10 +908,10 @@ class ControlCenterView : Grid
                 art.Background = shownArt != null ? new ImageBrush(shownArt) { Stretch = Stretch.UniformToFill } : MusicBg;
                 note.Visibility = shownArt == null ? Visibility.Visible : Visibility.Collapsed;
             }
-            title.Text = Widgets.HasMedia ? Widgets.Title : "Not Playing";
+            title.Text = Widgets.HasMedia ? Widgets.Title : Loc.T("Not Playing");
             artist.Text = Widgets.HasMedia ? Widgets.Artist ?? "" : "";
             playGlyph.Text = Widgets.Playing ? "" : "";
-            AutomationProperties.SetName(play, Widgets.Playing ? "Pause" : "Play");
+            AutomationProperties.SetName(play, Widgets.Playing ? Loc.T("Pause") : Loc.T("Play"));
             controls.IsEnabled = Widgets.HasMedia;
         });
         return Bubble(g, 26);
@@ -921,7 +924,7 @@ class ControlCenterView : Grid
         var head = new Grid { Margin = new Thickness(0, 0, 0, 2) };
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         TextBlock ignore;
-        head.Children.Add(GlyphButton("", 32, "Back", () => Back(), out ignore));
+        head.Children.Add(GlyphButton("", 32, Loc.T("Back"), () => Back(), out ignore));
         var t = new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
         Grid.SetColumn(t, 1);
         head.Children.Add(t);
@@ -968,20 +971,20 @@ class ControlCenterView : Grid
         {
             int id = ++scans;
             list.Children.Clear();
-            if (!Sys.WifiOn) { list.Children.Add(Hint(Sys.Wifi == null ? "No Wi-Fi adapter found." : "Wi-Fi is turned off.")); return; }
+            if (!Sys.WifiOn) { list.Children.Add(Hint(Sys.Wifi == null ? Loc.T("No Wi-Fi adapter found.") : Loc.T("Wi-Fi is turned off."))); return; }
             var last = Sys.LastScan();
             if (last != null && last.Count > 0) foreach (var n in last) list.Children.Add(NetworkRow(n, scan));
-            else list.Children.Add(Hint("Looking for networks…"));
+            else list.Children.Add(Hint(Loc.T("Looking for networks…")));
             List<WiFiAvailableNetwork> nets = null;
             try { nets = await Sys.Scan(); }
             catch (Exception e) { Store.Log("wi-fi scan: " + e.Message); }
             if (id != scans || busy() || (nets == null && last != null && last.Count > 0)) return;
             list.Children.Clear();
-            if (nets == null || nets.Count == 0) { list.Children.Add(Hint("No networks found. Windows needs Location turned on (Settings › Privacy & security › Location) to list Wi-Fi networks.")); return; }
+            if (nets == null || nets.Count == 0) { list.Children.Add(Hint(Loc.T("No networks found. Windows needs Location turned on (Settings › Privacy & security › Location) to list Wi-Fi networks."))); return; }
             foreach (var n in nets) list.Children.Add(NetworkRow(n, scan));
         };
         into.Add(() => { string s = Sys.Wifi == null ? "none" : Sys.WifiOn ? "on" : "off"; if (s != shown) { shown = s; scan(); } });
-        return Detail("Wi-Fi", Switch("Wi-Fi", () => Sys.WifiOn, on => Sys.SetRadio(Sys.Wifi, on)), Scroll(list), "Wi-Fi Settings", "ms-settings:network-wifi");
+        return Detail("Wi-Fi", Switch("Wi-Fi", () => Sys.WifiOn, on => Sys.SetRadio(Sys.Wifi, on)), Scroll(list), Loc.T("Wi-Fi Settings"), "ms-settings:network-wifi");
     }
 
     static string Bars(int bars) { return bars >= 4 ? "" : bars == 3 ? "" : bars == 2 ? "" : ""; }
@@ -990,11 +993,11 @@ class ControlCenterView : Grid
     {
         switch (s)
         {
-            case WiFiConnectionStatus.AccessRevoked: return "Windows blocked access to Wi-Fi.";
-            case WiFiConnectionStatus.NetworkNotAvailable: return "The network is out of range.";
-            case WiFiConnectionStatus.Timeout: return "The network didn't answer in time.";
-            case WiFiConnectionStatus.UnsupportedAuthenticationProtocol: return "Join this network from Wi-Fi Settings.";
-            default: return "Couldn't join this network.";
+            case WiFiConnectionStatus.AccessRevoked: return Loc.T("Windows blocked access to Wi-Fi.");
+            case WiFiConnectionStatus.NetworkNotAvailable: return Loc.T("The network is out of range.");
+            case WiFiConnectionStatus.Timeout: return Loc.T("The network didn't answer in time.");
+            case WiFiConnectionStatus.UnsupportedAuthenticationProtocol: return Loc.T("Join this network from Wi-Fi Settings.");
+            default: return Loc.T("Couldn't join this network.");
         }
     }
 
@@ -1006,10 +1009,10 @@ class ControlCenterView : Grid
         if (joined) { var c = GlyphText("", 13, "Accent"); c.Margin = new Thickness(8, 0, 0, 0); trail.Children.Add(c); }
         TextBlock sub;
         var row = RowButton(Bars(n.SignalBars), n.Ssid, out sub, trail);
-        if (joined) { sub.Text = "Connected"; sub.Visibility = Visibility.Visible; }
+        if (joined) { sub.Text = Loc.T("Connected"); sub.Visibility = Visibility.Visible; }
         var pw = new PasswordBox();
-        AutomationProperties.SetName(pw, "Password for " + n.Ssid);
-        var join = new Button { Content = "Join", Margin = new Thickness(8, 0, 0, 0) };
+        AutomationProperties.SetName(pw, Loc.T("Password for ") + n.Ssid);
+        var join = new Button { Content = Loc.T("Join"), Margin = new Thickness(8, 0, 0, 0) };
         join.SetResourceReference(StyleProperty, "AccentButton");
         var ask = new Grid { Margin = new Thickness(40, 2, 8, 8), Visibility = Visibility.Collapsed };
         ask.ColumnDefinitions.Add(new ColumnDefinition());
@@ -1019,12 +1022,12 @@ class ControlCenterView : Grid
         Action<string> go = async password =>
         {
             row.IsEnabled = join.IsEnabled = false;
-            sub.Text = "Connecting…"; sub.Visibility = Visibility.Visible;
+            sub.Text = Loc.T("Connecting…"); sub.Visibility = Visibility.Visible;
             var r = await Sys.Join(n, password);
             row.IsEnabled = join.IsEnabled = true;
-            if (r == WiFiConnectionStatus.Success) { ask.Visibility = Visibility.Collapsed; sub.Text = "Connected"; Later(1200, rescan); return; }
+            if (r == WiFiConnectionStatus.Success) { ask.Visibility = Visibility.Collapsed; sub.Text = Loc.T("Connected"); Later(1200, rescan); return; }
             bool needKey = secure && (r == WiFiConnectionStatus.InvalidCredential || (password == null && r == WiFiConnectionStatus.UnspecifiedFailure));
-            sub.Text = needKey ? (password == null ? "Enter the password to join." : "That password didn't work.") : Explain(r);
+            sub.Text = needKey ? (password == null ? Loc.T("Enter the password to join.") : Loc.T("That password didn't work.")) : Explain(r);
             if (needKey) { ask.Visibility = Visibility.Visible; pw.Focus(); pw.SelectAll(); }
         };
         row.Click += delegate { if (!joined) go(null); };
@@ -1044,33 +1047,33 @@ class ControlCenterView : Grid
         {
             int id = ++fills;
             list.Children.Clear();
-            if (Sys.Bluetooth == null) { list.Children.Add(Hint(Sys.RadiosLoaded ? "No Bluetooth adapter found." : "…")); return; }
-            if (!Sys.BtOn) { list.Children.Add(Hint("Bluetooth is turned off.")); return; }
+            if (Sys.Bluetooth == null) { list.Children.Add(Hint(Sys.RadiosLoaded ? Loc.T("No Bluetooth adapter found.") : "…")); return; }
+            if (!Sys.BtOn) { list.Children.Add(Hint(Loc.T("Bluetooth is turned off."))); return; }
             var devs = await Sys.PairedDevices();
             if (id != fills) return;
-            if (devs.Count == 0) { list.Children.Add(Hint("No paired devices yet. Pair one in Bluetooth settings.")); return; }
+            if (devs.Count == 0) { list.Children.Add(Hint(Loc.T("No paired devices yet. Pair one in Bluetooth settings."))); return; }
             foreach (var d in devs)
             {
                 TextBlock sub;
                 var row = RowButton("", d.Name, out sub);
-                sub.Text = d.Connected ? "Connected" : "Not connected";
+                sub.Text = d.Connected ? Loc.T("Connected") : Loc.T("Not connected");
                 sub.Visibility = Visibility.Visible;
-                row.ToolTip = "Connect or disconnect it in Bluetooth settings";
+                row.ToolTip = Loc.T("Connect or disconnect it in Bluetooth settings");
                 row.Click += delegate { close(); Launch("ms-settings:bluetooth"); };
                 list.Children.Add(row);
             }
         };
         into.Add(() => { string s = Sys.Bluetooth == null ? (Sys.RadiosLoaded ? "none" : "loading") : Sys.BtOn ? "on" : "off"; if (s != shown) { shown = s; fill(); } });
-        return Detail("Bluetooth", Switch("Bluetooth", () => Sys.BtOn, on => Sys.SetRadio(Sys.Bluetooth, on)), Scroll(list), "Bluetooth Settings", "ms-settings:bluetooth");
+        return Detail("Bluetooth", Switch("Bluetooth", () => Sys.BtOn, on => Sys.SetRadio(Sys.Bluetooth, on)), Scroll(list), Loc.T("Bluetooth Settings"), "ms-settings:bluetooth");
     }
 
     FrameworkElement SoundView()
     {
         var body = new StackPanel();
-        var volume = SliderRow("Volume", () => Sys.Muted ? "" : "", "", () => Sys.Volume, Sys.SetVolume, () => Sys.SetMuted(!Sys.Muted), null);
+        var volume = SliderRow(Loc.T("Volume"), () => Sys.Muted ? "" : "", "", () => Sys.Volume, Sys.SetVolume, () => Sys.SetMuted(!Sys.Muted), null);
         volume.Margin = new Thickness(0, 4, 4, 4);
         body.Children.Add(volume);
-        body.Children.Add(Label("Output"));
+        body.Children.Add(Label(Loc.T("Output")));
         var list = new StackPanel();
         string shown = null;
         into.Add(() =>
@@ -1080,19 +1083,19 @@ class ControlCenterView : Grid
             if (sig == shown) return;
             shown = sig;
             list.Children.Clear();
-            if (outs.Count == 0) list.Children.Add(Hint("No speakers or headphones found."));
+            if (outs.Count == 0) list.Children.Add(Hint(Loc.T("No speakers or headphones found.")));
             foreach (var o in outs)
             {
                 var id = o.Id;
                 TextBlock sub;
                 var row = RowButton("", o.Name, out sub, o.Default ? GlyphText("", 13, "Accent") : null);
-                if (o.Default) AutomationProperties.SetItemStatus(row, "Selected");
+                if (o.Default) AutomationProperties.SetItemStatus(row, Loc.T("Selected"));
                 row.Click += delegate { if (!Sys.SetOutput(id)) Store.Log("couldn't switch output"); Refresh(); };
                 list.Children.Add(row);
             }
         });
         body.Children.Add(Scroll(list));
-        return Detail("Sound", null, body, "Sound Settings", "ms-settings:sound");
+        return Detail(Loc.T("Sound"), null, body, Loc.T("Sound Settings"), "ms-settings:sound");
     }
 
     // ---------- small pieces ----------

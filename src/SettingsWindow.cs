@@ -144,6 +144,7 @@ class SettingsWindow : Window
     readonly List<Page> pages = new List<Page>();
     readonly List<Action> refresh = new List<Action>();
     IntPtr hwnd;
+    internal IntPtr DockWindowHandle { get { return hwnd; } }
     Page current;
     bool syncing, moving;
     N.POINT moveStart;
@@ -153,7 +154,7 @@ class SettingsWindow : Window
 
     public SettingsWindow()
     {
-        Title = "Liquid Dock Settings";
+        Title = Loc.T("Liquid Dock Settings");
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.CanMinimize;
         Width = 1000 + 2 * M; Height = 720 + 2 * M; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         SetResourceReference(FontFamilyProperty, "UiFont");
@@ -178,8 +179,8 @@ class SettingsWindow : Window
         var side = new DockPanel { Background = Brushes.Transparent };
         side.MouseLeftButtonDown += StartMove;
         var lights = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 18, 0, 0) };
-        lights.Children.Add(Light("#FF5F57", "×", "Close", Close));
-        lights.Children.Add(Light("#FEBC2E", "−", "Minimize", () => WindowState = WindowState.Minimized));
+        lights.Children.Add(Light("#FF5F57", "×", Loc.T("Close"), Close));
+        lights.Children.Add(Light("#FEBC2E", "−", Loc.T("Minimize"), () => WindowState = WindowState.Minimized));
         DockPanel.SetDock(lights, System.Windows.Controls.Dock.Top);
         side.Children.Add(lights);
         var searchBox = SearchBox();
@@ -207,19 +208,19 @@ class SettingsWindow : Window
         previewCard = new Border { CornerRadius = new CornerRadius(14), Margin = new Thickness(28, 0, 28, 6), Child = preview, ClipToBounds = true };
         previewCard.Clip = new RectangleGeometry(new Rect(0, 0, 0, 0));
         previewCard.SizeChanged += (o, e) => previewCard.Clip = new RectangleGeometry(new Rect(e.NewSize), 14, 14);
-        previewCard.ToolTip = "Live preview — hover to magnify, drag icons to reorder, drag a divider up/down to resize icons, drag the ends of the dock to change its width.";
+        previewCard.ToolTip = Loc.T("Live preview — hover to magnify, drag icons to reorder, drag a divider up/down to resize icons, drag the ends of the dock to change its width.");
         Grid.SetRow(previewCard, 1);
         body.Children.Add(previewCard);
 
         scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(28, 0, 20, 28), Content = host, Focusable = false };
         Grid.SetRow(scroller, 2);
         body.Children.Add(scroller);
-        noResults.Text = "No settings match your search."; noResults.Margin = new Thickness(4, 30, 0, 0); noResults.Visibility = Visibility.Collapsed;
+        noResults.Text = Loc.T("No settings match your search."); noResults.Margin = new Thickness(4, 30, 0, 0); noResults.Visibility = Visibility.Collapsed;
         noResults.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
         host.Children.Add(noResults);
         Content = root;
 
-        BuildGeneral(); BuildLayout(); BuildItems(); BuildAppearance(); BuildAnimations(); BuildBehavior(); BuildControlCenter(); BuildDisplays(); BuildPresets();
+        BuildGeneral(); BuildStart(); BuildLayout(); BuildItems(); BuildAppearance(); BuildAnimations(); BuildBehavior(); BuildControlCenter(); BuildDisplays(); BuildPresets();
         ShowPage("General");
 
         Action onChanged = () => { RefreshAll(); backdrop.BlurBehind = glass != null && Theme.Transparency; backdrop.InvalidateVisual(); };
@@ -251,11 +252,11 @@ class SettingsWindow : Window
     {
         var g = new Grid { Margin = new Thickness(14, 18, 14, 10) };
         search.Padding = new Thickness(26, 5, 8, 5);
-        search.ToolTip = "Search all settings (Ctrl+F)";
+        search.ToolTip = Loc.T("Search all settings (Ctrl+F)");
         var glyph = new TextBlock { Text = "", FontSize = 12, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         glyph.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
         glyph.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
-        var hint = new TextBlock { Text = "Search", Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, FontSize = 13 };
+        var hint = new TextBlock { Text = Loc.T("Search"), Margin = new Thickness(28, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, FontSize = 13 };
         hint.SetResourceReference(TextBlock.ForegroundProperty, "Text3");
         search.TextChanged += delegate { hint.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Hidden; Filter(search.Text); };
         g.Children.Add(search); g.Children.Add(glyph); g.Children.Add(hint);
@@ -298,7 +299,7 @@ class SettingsWindow : Window
     Page AddPage(string name, string glyph, uint color, bool preview)
     {
         var p = new Page { Name = name, Glyph = glyph, Color = Color.FromRgb((byte)(color >> 16), (byte)(color >> 8), (byte)color), Preview = preview, Body = new StackPanel { Margin = new Thickness(0, 0, 0, 10) } };
-        p.Heading = new TextBlock { Text = name, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 16, 0, 0), Visibility = Visibility.Collapsed };
+        p.Heading = new TextBlock { Text = Loc.T(name), FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 16, 0, 0), Visibility = Visibility.Collapsed };
         p.Body.Children.Add(p.Heading);
         var tile = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(6), Background = new LinearGradientBrush(Lighten(p.Color), p.Color, 90) };
         var g = new TextBlock { Text = glyph, Foreground = Brushes.White, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -306,7 +307,7 @@ class SettingsWindow : Window
         tile.Child = g;
         var label = new StackPanel { Orientation = Orientation.Horizontal };
         label.Children.Add(tile);
-        label.Children.Add(new TextBlock { Text = name, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        label.Children.Add(new TextBlock { Text = Loc.T(name), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         p.Nav = new RadioButton { Content = label, GroupName = "nav" };
         p.Nav.SetResourceReference(StyleProperty, "Nav");
         p.Nav.Checked += delegate { if (!syncing) { search.Text = ""; ShowPage(name); } };
@@ -335,7 +336,7 @@ class SettingsWindow : Window
         bool anyAtAll = false;
         foreach (var p in pages)
         {
-            bool pageMatch = searching && p.Name.ToLowerInvariant().Contains(q), any = false;
+            bool pageMatch = searching && (Loc.T(p.Name).ToLowerInvariant().Contains(q) || p.Name.ToLowerInvariant().Contains(q)), any = false;
             foreach (var c in p.Cards)
             {
                 bool cardAny = false, first = true;
@@ -356,7 +357,7 @@ class SettingsWindow : Window
             anyAtAll |= any;
         }
         noResults.Visibility = searching && !anyAtAll ? Visibility.Visible : Visibility.Collapsed;
-        pageTitle.Text = searching ? "Search results" : current.Name;
+        pageTitle.Text = searching ? Loc.T("Search results") : Loc.T(current.Name);
         previewCard.Visibility = !searching && current.Preview ? Visibility.Visible : Visibility.Collapsed;
         syncing = true;
         foreach (var p in pages) p.Nav.IsChecked = !searching && p == current;
@@ -458,7 +459,7 @@ class SettingsWindow : Window
         return Toggle(c, label, tip, () => (bool)f.GetValue(S), v => f.SetValue(S, v), sub);
     }
 
-    static string Num(double v) { return Math.Round(v, 2).ToString(CultureInfo.CurrentCulture); }
+    static string Num(double v) { return Math.Round(v, 2).ToString(Loc.Culture); }
 
     FrameworkElement Slider(Card c, string label, string tip, double min, double max, double step, string unit, Func<double> get, Action<double> set, string sub = null)
     {
@@ -476,7 +477,7 @@ class SettingsWindow : Window
         Action commit = () =>
         {
             double v;
-            if (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out v) || double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+            if (double.TryParse(box.Text, NumberStyles.Float, Loc.Culture, out v) || double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
             {
                 set(Math.Max(min, Math.Min(max, v)));
                 App.Changed();
@@ -539,47 +540,95 @@ class SettingsWindow : Window
 
     bool Confirm(string text) { return MessageBox.Show(this, text, "Liquid Dock", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK; }
 
+    void BuildStart()
+    {
+        var p = AddPage("Start menu", "", 0x0A84FF, false);
+        var c = AddCard(p, Loc.T("Access"));
+        Toggle(c, Loc.T("Show Start in the dock"), Loc.T("Adds a Start button to Liquid Dock without changing the Windows key."),
+            () => S.Items.Any(i => i.Kind == ItemKind.Launcher),
+            v => { if (v && !S.Items.Any(i => i.Kind == ItemKind.Launcher)) S.Items.Insert(0, new ItemSpec { Kind = ItemKind.Launcher });
+                   else if (!v) S.Items.RemoveAll(i => i.Kind == ItemKind.Launcher); });
+        Field(c, "StartOnWinTap", Loc.T("Replace Windows Start on Win tap"),
+            Loc.T("Win alone opens Liquid Dock; Windows shortcuts keep working. Ctrl+Esc opens the standard Start menu."));
+        HotkeyRow(c, "LauncherHotkey", Loc.T("Open Start"), Loc.T("Additional shortcut for Liquid Dock Start."));
+        var shortcut = Sub(""); shortcut.Margin = new Thickness(16, 0, 16, 10);
+        refresh.Add(() => { shortcut.Text = App.Dock == null ? "" : App.Dock.HotkeyStatus;
+            if (App.Dock != null && S.StartOnWinTap && !App.WinStartActive)
+                shortcut.Text = Loc.T("Replacement is unavailable. Windows Start remains active.");
+            shortcut.Visibility = shortcut.Text == "" ? Visibility.Collapsed : Visibility.Visible; });
+        c.Stack.Children.Add(shortcut);
+        c = AddCard(p, Loc.T("Start layout"));
+        Slider(c, "StartWidth", Loc.T("Start width"), "px", Loc.T("Maximum width; shrinks to fit the monitor."), 10);
+        Slider(c, "StartHeight", Loc.T("Start height"), "px", Loc.T("Maximum height; shrinks to stay beside the dock."), 10);
+        Slider(c, "StartOpacity", Loc.T("Start glass opacity"), "%", Loc.T("Changes the Start background only, not text or icons."));
+        Slider(c, "StartDockGap", Loc.T("Gap between Start and dock"), "px", Loc.T("Space between the visible edges of the menu and the dock."));
+        Slider(c, "StartCategoryGap", Loc.T("Category spacing"), "px", Loc.T("Horizontal and vertical spacing between category cards."));
+        Note(c, Loc.T("Start follows the dock theme, glass tint and reflections."));
+        Row(c, Loc.T("Preview Start"), Loc.T("Open Start to see the current size and appearance."), Btn(Loc.T("Open"), App.ShowLauncher));
+
+        c = AddCard(p, Loc.T("Start sections"));
+        Field(c, "StartShowPinned", Loc.T("Show pinned apps"), Loc.T("Hiding this section does not remove your pins."));
+        Field(c, "StartShowRecent", Loc.T("Show recent items"), Loc.T("Show recent apps and files on the Start home screen."));
+        Field(c, "StartShowCategories", Loc.T("Show categories"), Loc.T("You can still open All apps and search without categories."));
+
+        c = AddCard(p, Loc.T("Animations"));
+        var animate = Field(c, "StartMotion", Loc.T("Animate Start"), Loc.T("Uses the dock animation speed. Respects Windows and dock animation settings."));
+        var categoryAnimation = Field(c, "StartCategoryMotion", Loc.T("Animate category cards"), Loc.T("Expand categories from their card and shrink them back when closed."));
+        var closeAnimation = Field(c, "StartCloseMotion", Loc.T("Animate closing Start"), Loc.T("Fade the menu toward the dock instead of closing instantly."));
+        refresh.Add(() => { categoryAnimation.IsEnabled = closeAnimation.IsEnabled = animate.IsChecked == true && S.Animations; });
+
+        c = AddCard(p, Loc.T("Search and behavior"));
+        Field(c, "StartSearchSettings", Loc.T("Find Windows settings"), Loc.T("Include system Settings shortcuts in search results."));
+        Field(c, "StartSearchDocuments", Loc.T("Find recent documents"), Loc.T("Include local recent files in search results."));
+        Field(c, "StartCloseOutside", Loc.T("Close Start when it loses focus"), Loc.T("Closes when you click outside or switch to another window."));
+        Row(c, Loc.T("Windows settings"), Loc.T("Opens the system Settings app."), Btn(Loc.T("Open"), () => Shell.Launch("ms-settings:")));
+    }
+
     // ---------- General ----------
     void BuildGeneral()
     {
         var p = AddPage("General", "", 0x8E8E93, false);
-        var c = AddCard(p, "Startup & visibility");
-        Toggle(c, "Launch at Windows startup", "Starts Liquid Dock when you sign in to Windows.", () => Startup.Enabled, v => Startup.Enabled = v);
-        Field(c, "TrayIcon", "Show icon in the system tray", "A tray icon gives quick access to Settings, hiding the dock, and quitting. Without it, run LiquidDock.exe again to open Settings.");
-        Toggle(c, "Show the dock", "Hides the dock completely until you show it again here, with the shortcut, or from the tray.",
+        var language = AddCard(p, Loc.T("Language"));
+        Segments(language, Loc.T("Interface language"), Loc.T("Changes the language of menus, settings and built-in widgets."),
+            () => S.UiLanguage, App.SetLanguage, "en", "English", "ru", "Русский");
+        var c = AddCard(p, Loc.T("Startup & visibility"));
+        Toggle(c, Loc.T("Launch at Windows startup"), Loc.T("Starts Liquid Dock when you sign in to Windows."), () => Startup.Enabled, v => Startup.Enabled = v);
+        Field(c, "TrayIcon", Loc.T("Show icon in the system tray"), Loc.T("A tray icon gives quick access to Settings, hiding the dock, and quitting. Without it, run LiquidDock.exe again to open Settings."));
+        Toggle(c, Loc.T("Show the dock"), Loc.T("Hides the dock completely until you show it again here, with the shortcut, or from the tray."),
             () => App.Dock == null || !App.Dock.UserHidden, v => App.Dock.SetHidden(!v));
 
-        c = AddCard(p, "Keyboard shortcuts");
-        HotkeyRow(c, "ToggleHotkey", "Show or hide the dock", "Works from any app.");
-        HotkeyRow(c, "SettingsHotkey", "Open Liquid Dock Settings", "Works from any app.");
+        c = AddCard(p, Loc.T("Keyboard shortcuts"));
+        HotkeyRow(c, "ToggleHotkey", Loc.T("Show or hide the dock"), Loc.T("Works from any app."));
+        HotkeyRow(c, "SettingsHotkey", Loc.T("Open Liquid Dock Settings"), Loc.T("Works from any app."));
+
         var status = Sub("");
         status.Margin = new Thickness(16, 0, 16, 10);
         refresh.Add(() => { status.Text = App.Dock == null ? "" : App.Dock.HotkeyStatus; status.Visibility = status.Text == "" ? Visibility.Collapsed : Visibility.Visible; });
         c.Stack.Children.Add(status);
-        Note(c, "Click a shortcut box and press the keys you want (at least one of Ctrl, Alt, Shift or Win). Backspace removes the shortcut.");
+        Note(c, Loc.T("Click a shortcut box and press the keys you want (at least one of Ctrl, Alt, Shift or Win). Backspace removes the shortcut."));
 
-        c = AddCard(p, "Your data");
-        Row(c, "Settings save automatically", "Every change is written to settings.json a moment after you make it.", Btn("Open Folder", () => { Directory.CreateDirectory(Store.Dir); Process.Start(Store.Dir); }),
-            "Stored in " + Store.Dir);
-        Row(c, "Reset look and behavior", "Restores every setting except your dock items, displays and shortcuts.", Btn("Reset…", () =>
+        c = AddCard(p, Loc.T("Your data"));
+        Row(c, Loc.T("Settings save automatically"), Loc.T("Every change is written to settings.json a moment after you make it."), Btn(Loc.T("Open Folder"), () => { Directory.CreateDirectory(Store.Dir); Process.Start(Store.Dir); }),
+            Loc.T("Stored in ") + Store.Dir);
+        Row(c, Loc.T("Reset look and behavior"), Loc.T("Restores every setting except your dock items, displays and shortcuts."), Btn(Loc.T("Reset…"), () =>
         {
-            if (!Confirm("Reset appearance, layout, animation and behavior settings to their defaults? Your dock items are kept.")) return;
+            if (!Confirm(Loc.T("Reset appearance, layout, animation and behavior settings to their defaults? Your dock items are kept."))) return;
             S.ApplyPreset(new Settings());
             App.Changed();
         }));
 
-        c = AddCard(p, "About");
-        Row(c, "Liquid Dock 2.1", null, Btn("Quit Liquid Dock", App.Quit),
-            "A Liquid Glass dock for Windows 10 and 11. This build is a standalone .exe with no online update service: to update, replace LiquidDock.exe with a newer copy.");
+        c = AddCard(p, Loc.T("About"));
+        Row(c, "Liquid Dock 2.1", null, Btn(Loc.T("Quit Liquid Dock"), App.Quit),
+            Loc.T("A Liquid Glass dock for Windows 10 and 11. This build is a standalone .exe with no online update service: to update, replace LiquidDock.exe with a newer copy."));
     }
 
     void HotkeyRow(Card c, string field, string label, string tip)
     {
         var f = typeof(Settings).GetField(field);
         var box = new TextBox { Width = 170, IsReadOnly = true, IsReadOnlyCaretVisible = false, TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand };
-        Func<string> show = () => { string v = (string)f.GetValue(S); return v == "" ? "None" : v; };
+        Func<string> show = () => { string v = (string)f.GetValue(S); return v == "" ? Loc.T("None") : v; };
         box.Text = show();
-        box.GotKeyboardFocus += delegate { box.Text = "Type a shortcut…"; };
+        box.GotKeyboardFocus += delegate { box.Text = Loc.T("Type a shortcut…"); };
         box.LostKeyboardFocus += delegate { box.Text = show(); };
         box.PreviewKeyDown += (o, e) =>
         {
@@ -588,7 +637,7 @@ class SettingsWindow : Window
             if (k == Key.Escape || k == Key.Tab) { Keyboard.ClearFocus(); return; }
             if (k == Key.Back || k == Key.Delete) { f.SetValue(S, ""); App.Changed(); Keyboard.ClearFocus(); return; }
             if (k == Key.LeftCtrl || k == Key.RightCtrl || k == Key.LeftAlt || k == Key.RightAlt || k == Key.LeftShift || k == Key.RightShift || k == Key.LWin || k == Key.RWin) return;
-            if (Keyboard.Modifiers == ModifierKeys.None) { box.Text = "Add Ctrl, Alt, Shift or Win"; return; }
+            if (Keyboard.Modifiers == ModifierKeys.None) { box.Text = Loc.T("Add Ctrl, Alt, Shift or Win"); return; }
             f.SetValue(S, Hotkey.Format(Keyboard.Modifiers, k));
             App.Changed();
             Keyboard.ClearFocus();
@@ -601,20 +650,20 @@ class SettingsWindow : Window
     void BuildLayout()
     {
         var p = AddPage("Layout", "", 0x0A84FF, true);
-        var c = AddCard(p, "Size");
-        Slider(c, "IconSize", "Icon size", "px", "Size of each icon at rest, before magnification and overall scale.");
-        Slider(c, "Scale", "Overall scale", "%", "Scales the whole dock: icons, padding, spacing and corners.");
-        Note(c, "Tip: drag a divider in the dock up or down to resize icons, or drag either end of the dock to set its width — in the preview above or on the real dock.");
-        c = AddCard(p, "Shape");
-        Slider(c, "MinLength", "Minimum width", "px", "The dock is at least this long; 0 fits it to the icons.");
-        var height = Slider(c, "PaddingY", "Vertical padding", "px", "Space above and below the icons. This sets the dock's height.");
+        var c = AddCard(p, Loc.T("Size"));
+        Slider(c, "IconSize", Loc.T("Icon size"), Loc.T("px"), Loc.T("Size of each icon at rest, before magnification and overall scale."));
+        Slider(c, "Scale", Loc.T("Overall scale"), "%", Loc.T("Scales the whole dock: icons, padding, spacing and corners."));
+        Note(c, Loc.T("Tip: drag a divider in the dock up or down to resize icons, or drag either end of the dock to set its width — in the preview above or on the real dock."));
+        c = AddCard(p, Loc.T("Shape"));
+        Slider(c, "MinLength", Loc.T("Minimum width"), Loc.T("px"), Loc.T("The dock is at least this long; 0 fits it to the icons."));
+        var height = Slider(c, "PaddingY", Loc.T("Vertical padding"), Loc.T("px"), Loc.T("Space above and below the icons. This sets the dock's height."));
         var heightNote = Sub("");
         ((StackPanel)((Grid)height).Children[0]).Children.Add(heightNote);
-        refresh.Add(() => heightNote.Text = "Dock height: " + Math.Round((S.IconSize + 2 * S.PaddingY) * S.Scale / 100) + " px");
-        Slider(c, "PaddingX", "Side padding", "px", "Space between the dock's ends and the first and last icons.");
-        Slider(c, "Spacing", "Icon spacing", "px", "Gap between neighbouring icons.");
-        Slider(c, "CornerRadius", "Corner radius", "px", "How rounded the glass is. Large values make a pill.");
-        Slider(c, "EdgeOffset", "Distance from screen edge", "px", "Gap between the dock and the edge of the screen (or the taskbar).");
+        refresh.Add(() => heightNote.Text = Loc.T("Dock height: ") + Math.Round((S.IconSize + 2 * S.PaddingY) * S.Scale / 100) + Loc.T(" px"));
+        Slider(c, "PaddingX", Loc.T("Side padding"), Loc.T("px"), Loc.T("Space between the dock's ends and the first and last icons."));
+        Slider(c, "Spacing", Loc.T("Icon spacing"), Loc.T("px"), Loc.T("Gap between neighbouring icons."));
+        Slider(c, "CornerRadius", Loc.T("Corner radius"), Loc.T("px"), Loc.T("How rounded the glass is. Large values make a pill."));
+        Slider(c, "EdgeOffset", Loc.T("Distance from screen edge"), Loc.T("px"), Loc.T("Gap between the dock and the edge of the screen (or the taskbar)."));
         RefreshAll();
     }
 
@@ -622,17 +671,17 @@ class SettingsWindow : Window
     void BuildItems()
     {
         var p = AddPage("Items", "", 0xFF9F0A, true);
-        var c = AddCard(p, "Dock items");
+        var c = AddCard(p, Loc.T("Dock items"));
         var editor = new ItemsEditor(this);
-        Add(c, editor, "items apps pin unpin reorder add application divider folder group widget clock battery music now playing remove rename");
+        Add(c, editor, Loc.T("items apps pin unpin reorder add application divider folder group widget clock battery music now playing remove rename"));
         refresh.Add(editor.Refresh);
-        Note(c, "Drag rows to reorder, or drag icons directly in the dock. Drop an app onto a folder to group it. Drag files or shortcuts from File Explorer onto the dock or this list to pin them.");
-        c = AddCard(p, "Running apps");
-        Field(c, "Indicators", "Show running indicators", "A dot under each app that has open windows.");
-        Field(c, "WindowDots", "One dot per window", "Shows up to three dots when an app has several windows open.");
-        Row(c, "Reset dock items", "Replaces your items with the default set.", Btn("Reset Items…", () =>
+        Note(c, Loc.T("Drag rows to reorder, or drag icons directly in the dock. Drop an app onto a folder to group it. Drag files or shortcuts from File Explorer onto the dock or this list to pin them."));
+        c = AddCard(p, Loc.T("Running apps"));
+        Field(c, "Indicators", Loc.T("Show running indicators"), Loc.T("A dot under each app that has open windows."));
+        Field(c, "WindowDots", Loc.T("One dot per window"), Loc.T("Shows up to three dots when an app has several windows open."));
+        Row(c, Loc.T("Reset dock items"), Loc.T("Replaces your items with the default set."), Btn(Loc.T("Reset Items…"), () =>
         {
-            if (!Confirm("Replace all dock items with the defaults?")) return;
+            if (!Confirm(Loc.T("Replace all dock items with the defaults?"))) return;
             S.Items = Settings.DefaultItems();
             App.Changed();
         }));
@@ -643,24 +692,24 @@ class SettingsWindow : Window
     {
         var p = AddPage("Appearance", "", 0x5E5CE6, true);
         var c = AddCard(p, null);
-        Segments(c, "Appearance", "Follow Windows, or force light or dark glass.", () => S.Theme, v => S.Theme = v,
-            ThemeMode.Auto, "Auto", ThemeMode.Light, "Light", ThemeMode.Dark, "Dark");
+        Segments(c, Loc.T("Appearance"), Loc.T("Follow Windows, or force light or dark glass."), () => S.Theme, v => S.Theme = v,
+            ThemeMode.Auto, Loc.T("Auto"), ThemeMode.Light, Loc.T("Light"), ThemeMode.Dark, Loc.T("Dark"));
 
-        c = AddCard(p, "Liquid Glass");
+        c = AddCard(p, Loc.T("Liquid Glass"));
         var styles = new StackPanel { Orientation = Orientation.Horizontal };
         styles.Children.Add(StyleCard("Clear", 12, 100));
         styles.Children.Add(StyleCard("Tinted", 50, 100));
-        Row(c, "Glass style", "Clear lets the desktop show through; Tinted is frostier and easier to read over busy wallpapers.", styles, "Choose your preferred look for Liquid Glass.");
+        Row(c, Loc.T("Glass style"), Loc.T("Clear lets the desktop show through; Tinted is frostier and easier to read over busy wallpapers."), styles, Loc.T("Choose your preferred look for Liquid Glass."));
         Swatches(c);
-        Slider(c, "TintOpacity", "Tint strength", "%", "How strongly the tint colour covers the glass. Lower = more transparent.");
-        Slider(c, "Blur", "Background blur", "%", "Blends from clear glass (0) to fully blurred backdrop (100).");
-        Slider(c, "Reflection", "Reflections", "%", "Specular sheen and the bright refraction band along the glass edge.");
-        Slider(c, "Border", "Border brightness", "%", "The thin rim of light around the glass.");
-        Slider(c, "Shadow", "Shadow", "%", "Soft shadow under the dock.");
-        if (!Glass.Supported) Note(c, "Live background blur needs Windows 11. On this PC the glass uses a frosted tint instead.");
+        Slider(c, "TintOpacity", Loc.T("Tint strength"), "%", Loc.T("How strongly the tint colour covers the glass. Lower = more transparent."));
+        Slider(c, "Blur", Loc.T("Background blur"), "%", Loc.T("Blends from clear glass (0) to fully blurred backdrop (100)."));
+        Slider(c, "Reflection", Loc.T("Reflections"), "%", Loc.T("Specular sheen and the bright refraction band along the glass edge."));
+        Slider(c, "Border", Loc.T("Border brightness"), "%", Loc.T("The thin rim of light around the glass."));
+        Slider(c, "Shadow", Loc.T("Shadow"), "%", Loc.T("Soft shadow under the dock."));
+        if (!Glass.Supported) Note(c, Loc.T("Live background blur needs Windows 11. On this PC the glass uses a frosted tint instead."));
 
-        c = AddCard(p, "Labels");
-        Field(c, "Labels", "Show names on hover", "A small glass label with the app name (or widget info) above the icon under the cursor.");
+        c = AddCard(p, Loc.T("Labels"));
+        Field(c, "Labels", Loc.T("Show names on hover"), Loc.T("A small glass label with the app name (or widget info) above the icon under the cursor."));
     }
 
     FrameworkElement StyleCard(string name, double tint, double blur)
@@ -675,7 +724,7 @@ class SettingsWindow : Window
         });
         var content = new StackPanel();
         content.Children.Add(pic);
-        content.Children.Add(new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 1) });
+        content.Children.Add(new TextBlock { Text = Loc.T(name), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 1) });
         var rb = new RadioButton { Content = content, GroupName = "glassStyle", Margin = new Thickness(6, 0, 0, 0) };
         rb.SetResourceReference(StyleProperty, "PictureCard");
         Func<bool> isThis = () => name == "Clear" ? S.TintOpacity < 30 : S.TintOpacity >= 30;
@@ -688,7 +737,7 @@ class SettingsWindow : Window
     void Swatches(Card c)
     {
         var colors = new[] { "", "#0A84FF", "#BF5AF2", "#FF375F", "#FF453A", "#FF9F0A", "#FFD60A", "#30D158", "#8E8E93", "#1C1C1E" };
-        var names = new[] { "Automatic", "Blue", "Purple", "Pink", "Red", "Orange", "Yellow", "Green", "Graphite", "Black" };
+        var names = new[] { Loc.T("Automatic"), Loc.T("Blue"), Loc.T("Purple"), Loc.T("Pink"), Loc.T("Red"), Loc.T("Orange"), Loc.T("Yellow"), Loc.T("Green"), Loc.T("Graphite"), Loc.T("Black") };
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
         for (int i = 0; i < colors.Length; i++)
         {
@@ -700,7 +749,7 @@ class SettingsWindow : Window
             refresh.Add(() => rb.IsChecked = S.Tint == hex);
             bar.Children.Add(rb);
         }
-        var custom = new RadioButton { GroupName = "tint", ToolTip = "Custom colour…" };
+        var custom = new RadioButton { GroupName = "tint", ToolTip = Loc.T("Custom colour…") };
         custom.Background = new LinearGradientBrush(new GradientStopCollection { new GradientStop(Colors.Red, 0), new GradientStop(Colors.Yellow, 0.33), new GradientStop(Colors.Cyan, 0.66), new GradientStop(Colors.Magenta, 1) }, 45);
         custom.SetResourceReference(StyleProperty, "Swatch");
         custom.PreviewMouseLeftButtonUp += (o, e) =>
@@ -717,30 +766,30 @@ class SettingsWindow : Window
         };
         refresh.Add(() => custom.IsChecked = !colors.Contains(S.Tint));
         bar.Children.Add(custom);
-        Row(c, "Tint colour", "Colour mixed into the glass. Automatic is white in light mode and graphite in dark mode.", bar);
+        Row(c, Loc.T("Tint colour"), Loc.T("Colour mixed into the glass. Automatic is white in light mode and graphite in dark mode."), bar);
     }
 
     // ---------- Animations ----------
     void BuildAnimations()
     {
         var p = AddPage("Animations", "", 0xBF5AF2, true);
-        var c = AddCard(p, "Motion");
-        Field(c, "Animations", "Enable animations", "Turn off for instant, motion-free changes everywhere.");
+        var c = AddCard(p, Loc.T("Motion"));
+        Field(c, "Animations", Loc.T("Enable animations"), Loc.T("Turn off for instant, motion-free changes everywhere."));
         var deps = new List<FrameworkElement>();
-        deps.Add(Segments(c, "Motion style", "Smooth eases into place; Spring adds a natural, slightly bouncy settle.", () => S.Motion, v => S.Motion = v,
-            MotionKind.Smooth, "Smooth", MotionKind.Spring, "Spring"));
-        var spring = Slider(c, "Springiness", "Springiness", "%", "How much spring motion overshoots before it settles.");
+        deps.Add(Segments(c, Loc.T("Motion style"), Loc.T("Smooth eases into place; Spring adds a natural, slightly bouncy settle."), () => S.Motion, v => S.Motion = v,
+            MotionKind.Smooth, Loc.T("Smooth"), MotionKind.Spring, Loc.T("Spring")));
+        var spring = Slider(c, "Springiness", Loc.T("Springiness"), "%", Loc.T("How much spring motion overshoots before it settles."));
         deps.Add(spring);
-        deps.Add(Slider(c, "Speed", "Animation speed", "%", "Speeds up or slows down every animation."));
-        deps.Add(Segments(c, "Hide and show transition", "How the dock leaves and returns when it auto-hides.", () => S.HideStyle, v => S.HideStyle = v,
-            HideStyle.Slide, "Slide", HideStyle.Fade, "Fade", HideStyle.SlideFade, "Slide + Fade"));
-        deps.Add(Field(c, "Bounce", "Bounce when opening apps", "Icons hop while an app starts."));
+        deps.Add(Slider(c, "Speed", Loc.T("Animation speed"), "%", Loc.T("Speeds up or slows down every animation.")));
+        deps.Add(Segments(c, Loc.T("Hide and show transition"), Loc.T("How the dock leaves and returns when it auto-hides."), () => S.HideStyle, v => S.HideStyle = v,
+            HideStyle.Slide, Loc.T("Slide"), HideStyle.Fade, Loc.T("Fade"), HideStyle.SlideFade, Loc.T("Slide + Fade")));
+        deps.Add(Field(c, "Bounce", Loc.T("Bounce when opening apps"), Loc.T("Icons hop while an app starts.")));
 
-        c = AddCard(p, "Hover");
-        Field(c, "Magnify", "Magnification", "Icons near the cursor grow in a smooth wave.");
-        var mag = Slider(c, "Magnification", "Magnification amount", "%", "Size of the icon right under the cursor.", 1);
-        var wave = Slider(c, "WaveWidth", "Wave width", "icons", "How many neighbouring icons grow with it, on each side.", 0.1);
-        Slider(c, "Lift", "Hover lift", "px", "Raises the icon under the cursor.");
+        c = AddCard(p, Loc.T("Hover"));
+        Field(c, "Magnify", Loc.T("Magnification"), Loc.T("Icons near the cursor grow in a smooth wave."));
+        var mag = Slider(c, "Magnification", Loc.T("Magnification amount"), "%", Loc.T("Size of the icon right under the cursor."), 1);
+        var wave = Slider(c, "WaveWidth", Loc.T("Wave width"), Loc.T("icons"), Loc.T("How many neighbouring icons grow with it, on each side."), 0.1);
+        Slider(c, "Lift", Loc.T("Hover lift"), Loc.T("px"), Loc.T("Raises the icon under the cursor."));
         refresh.Add(() =>
         {
             foreach (var d in deps) d.IsEnabled = S.Animations;
@@ -754,24 +803,24 @@ class SettingsWindow : Window
     void BuildBehavior()
     {
         var p = AddPage("Behavior", "", 0x30D158, false);
-        var c = AddCard(p, "Position");
-        Segments(c, "Position on screen", "Which screen edge the dock sits on. Remembered per display.", () => Pos().Edge, v => Pos().Edge = v,
-            Edge.Left, "Left", Edge.Bottom, "Bottom", Edge.Right, "Right", Edge.Top, "Top");
-        Segments(c, "Alignment", "Where along that edge the dock sits.", () => Pos().Align, v => Pos().Align = v,
-            Align.Start, "Start", Align.Center, "Center", Align.End, "End");
+        var c = AddCard(p, Loc.T("Position"));
+        Segments(c, Loc.T("Position on screen"), Loc.T("Which screen edge the dock sits on. Remembered per display."), () => Pos().Edge, v => Pos().Edge = v,
+            Edge.Left, Loc.T("Left"), Edge.Bottom, Loc.T("Bottom"), Edge.Right, Loc.T("Right"), Edge.Top, Loc.T("Top"));
+        Segments(c, Loc.T("Alignment"), Loc.T("Where along that edge the dock sits."), () => Pos().Align, v => Pos().Align = v,
+            Align.Start, Loc.T("Start"), Align.Center, Loc.T("Center"), Align.End, Loc.T("End"));
 
-        c = AddCard(p, "Showing and hiding");
-        Field(c, "AutoHide", "Automatically hide and show the dock", "The dock slides away when not in use and returns when the cursor touches its screen edge.");
-        Slider(c, "RevealDelay", "Reveal delay", "ms", "How long the cursor must rest at the edge before the dock appears.", 10);
-        Slider(c, "HideDelay", "Hide delay", "ms", "How long after the cursor leaves before the dock hides.", 10);
-        Field(c, "AlwaysOnTop", "Keep the dock above other windows", "Off: windows can cover the dock.");
-        Segments(c, "With maximized windows", "Stay visible: the dock floats over windows. Hide: it tucks away whenever a window overlaps it. Reserve space: maximized windows stop above the dock, like the taskbar.",
-            () => S.Maximized, v => S.Maximized = v, MaximizedMode.Overlap, "Stay visible", MaximizedMode.Hide, "Hide", MaximizedMode.Reserve, "Reserve space");
+        c = AddCard(p, Loc.T("Showing and hiding"));
+        Field(c, "AutoHide", Loc.T("Automatically hide and show the dock"), Loc.T("The dock slides away when not in use and returns when the cursor touches its screen edge."));
+        Slider(c, "RevealDelay", Loc.T("Reveal delay"), Loc.T("ms"), Loc.T("How long the cursor must rest at the edge before the dock appears."), 10);
+        Slider(c, "HideDelay", Loc.T("Hide delay"), Loc.T("ms"), Loc.T("How long after the cursor leaves before the dock hides."), 10);
+        Field(c, "AlwaysOnTop", Loc.T("Keep the dock above other windows"), Loc.T("Off: windows can cover the dock."));
+        Segments(c, Loc.T("With maximized windows"), Loc.T("Stay visible: the dock floats over windows. Hide: it tucks away whenever a window overlaps it. Reserve space: maximized windows stop above the dock, like the taskbar."),
+            () => S.Maximized, v => S.Maximized = v, MaximizedMode.Overlap, Loc.T("Stay visible"), MaximizedMode.Hide, Loc.T("Hide"), MaximizedMode.Reserve, Loc.T("Reserve space"));
 
-        Field(c, "HideTaskbar", "Hide the Windows taskbar", "Hides the taskbar on every display while the dock is running and showing. Its original state comes back when you turn this off, hide the dock, or quit.");
+        Field(c, "HideTaskbar", Loc.T("Hide the Windows taskbar"), Loc.T("Hides the taskbar on every display while the dock is running and showing. Its original state comes back when you turn this off, hide the dock, or quit."));
 
-        c = AddCard(p, "Gaming mode");
-        Field(c, "HideInFullscreen", "Hide during fullscreen apps and games", "The dock disappears, stops scanning windows and pauses widgets while a fullscreen app or game is in front, so it can't be clicked by accident or cost frames.");
+        c = AddCard(p, Loc.T("Gaming mode"));
+        Field(c, "HideInFullscreen", Loc.T("Hide during fullscreen apps and games"), Loc.T("The dock disappears, stops scanning windows and pauses widgets while a fullscreen app or game is in front, so it can't be clicked by accident or cost frames."));
     }
 
     DisplayPos Pos() { return S.Pos(Monitors.Find(S.Monitor).Id); }
@@ -781,13 +830,13 @@ class SettingsWindow : Window
     {
         var p = AddPage("Control Center", "", 0xFF375F, false);
         var c = AddCard(p, null);
-        Toggle(c, "Show Control Center in the dock", "Its icon opens the panel. Click outside the panel or press Esc to close it; Esc also steps back from a detail view.",
+        Toggle(c, Loc.T("Show Control Center in the dock"), Loc.T("Its icon opens the panel. Click outside the panel or press Esc to close it; Esc also steps back from a detail view."),
             () => S.Items.Any(i => i.Kind == ItemKind.ControlCenter),
             v => { if (v) S.Items.Add(new ItemSpec { Kind = ItemKind.ControlCenter }); else S.Items.RemoveAll(i => i.Kind == ItemKind.ControlCenter); });
 
-        c = AddCard(p, "Controls");
+        c = AddCard(p, Loc.T("Controls"));
         var list = new StackPanel();
-        Add(c, list, "controls order " + string.Join(" ", ControlCenter.Modules.Select(m => m.Name + " " + m.Help)));
+        Add(c, list, Loc.T("controls order ") + string.Join(" ", ControlCenter.Modules.Select(m => m.Name + " " + m.Help)));
         var focusable = new Dictionary<string, Control>();
         string shown = null;
         Action fill = () =>
@@ -809,13 +858,13 @@ class SettingsWindow : Window
         Action onSys = () => fill(); // availability is known once radios and brightness have been read
         Sys.Changed += onSys;
         Closed += delegate { Sys.Changed -= onSys; };
-        Note(c, "Turn controls on or off and use the arrows to set their order. Wide controls take the first free space that fits, like on a Mac.");
+        Note(c, Loc.T("Turn controls on or off and use the arrows to set their order. Wide controls take the first free space that fits, like on a Mac."));
 
-        c = AddCard(p, "Appearance");
-        Slider(c, "CcOpacity", "Glass opacity", "%", "How frosted the panel is. Lower lets more of the desktop show through.");
-        Slider(c, "CcRadius", "Corner radius", "px", "How rounded the panel's corners are.");
-        Slider(c, "CcScale", "Size", "%", "Scales the whole panel and its controls.");
-        Note(c, "The panel also follows the Light / Dark appearance and the animation settings.");
+        c = AddCard(p, Loc.T("Appearance"));
+        Slider(c, "CcOpacity", Loc.T("Glass opacity"), "%", Loc.T("How frosted the panel is. Lower lets more of the desktop show through."));
+        Slider(c, "CcRadius", Loc.T("Corner radius"), Loc.T("px"), Loc.T("How rounded the panel's corners are."));
+        Slider(c, "CcScale", Loc.T("Size"), "%", Loc.T("Scales the whole panel and its controls."));
+        Note(c, Loc.T("The panel also follows the Light / Dark appearance and the animation settings."));
     }
 
     FrameworkElement ControlRow(CcModule m, bool separator, Dictionary<string, Control> focusable)
@@ -840,7 +889,7 @@ class SettingsWindow : Window
         g.Children.Add(tile);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 8, 8) };
         text.Children.Add(new TextBlock { Text = m.Name, FontSize = 13.5 });
-        text.Children.Add(Sub(why == null ? m.Help : m.Help + " Not available on this PC: " + why));
+        text.Children.Add(Sub(why == null ? m.Help : m.Help + Loc.T(" Not available on this PC: ") + why));
         Grid.SetColumn(text, 1);
         g.Children.Add(text);
         Func<string, string, int, Button> arrow = (glyphText, tip, d) =>
@@ -854,13 +903,13 @@ class SettingsWindow : Window
             focusable[m.Id + tip] = b;
             return b;
         };
-        var up = arrow("", "Move up", -1);
-        var down = arrow("", "Move down", 1);
+        var up = arrow("", Loc.T("Move up"), -1);
+        var down = arrow("", Loc.T("Move down"), 1);
         Grid.SetColumn(up, 2); Grid.SetColumn(down, 3);
         g.Children.Add(up); g.Children.Add(down);
         var sw = new ToggleButton { IsChecked = on, Margin = new Thickness(8, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
         sw.SetResourceReference(StyleProperty, "Switch");
-        AutomationProperties.SetName(sw, "Show " + m.Name);
+        AutomationProperties.SetName(sw, Loc.T("Show ") + m.Name);
         RoutedEventHandler h = delegate
         {
             S.CcControls.Remove(m.Id);
@@ -878,9 +927,9 @@ class SettingsWindow : Window
     void BuildDisplays()
     {
         var p = AddPage("Displays", "", 0x40C8E0, false);
-        var c = AddCard(p, "Display");
+        var c = AddCard(p, Loc.T("Display"));
         var map = new Canvas { Height = 130, Margin = new Thickness(16, 14, 16, 4) };
-        Add(c, map, "display monitor screen map");
+        Add(c, map, Loc.T("display monitor screen map"));
         var pick = new Button { MinWidth = 260, HorizontalContentAlignment = HorizontalAlignment.Left };
         pick.Click += delegate
         {
@@ -894,7 +943,7 @@ class SettingsWindow : Window
             }
             m.IsOpen = true;
         };
-        Row(c, "Show the dock on", "Pick a display. If it's unplugged, the dock moves to the primary display until it returns.", pick);
+        Row(c, Loc.T("Show the dock on"), Loc.T("Pick a display. If it's unplugged, the dock moves to the primary display until it returns."), pick);
         Action drawMap = () =>
         {
             pick.Content = Monitors.Find(S.Monitor).Label + "  ▾";
@@ -927,22 +976,22 @@ class SettingsWindow : Window
         refresh.Add(drawMap);
         drawMap();
 
-        c = AddCard(p, "Position on this display");
-        Segments(c, "Screen edge", "Which edge of this display the dock sits on.", () => Pos().Edge, v => Pos().Edge = v,
-            Edge.Left, "Left", Edge.Bottom, "Bottom", Edge.Right, "Right", Edge.Top, "Top");
-        Segments(c, "Alignment", "Where along the edge the dock sits.", () => Pos().Align, v => Pos().Align = v,
-            Align.Start, "Start", Align.Center, "Center", Align.End, "End");
-        Slider(c, "Horizontal offset", "Moves the dock left (negative) or right (positive) on this display.", -1200, 1200, 1, "px", () => Pos().OffsetX, v => Pos().OffsetX = v);
-        Slider(c, "Vertical offset", "Moves the dock up (negative) or down (positive) on this display.", -1200, 1200, 1, "px", () => Pos().OffsetY, v => Pos().OffsetY = v);
-        Row(c, "Reset offsets", "Puts the dock back in its default spot on this display.", Btn("Reset", () => { Pos().OffsetX = 0; Pos().OffsetY = 0; App.Changed(); }));
-        Note(c, "Edge, alignment and offsets are remembered separately for each display.");
+        c = AddCard(p, Loc.T("Position on this display"));
+        Segments(c, Loc.T("Screen edge"), Loc.T("Which edge of this display the dock sits on."), () => Pos().Edge, v => Pos().Edge = v,
+            Edge.Left, Loc.T("Left"), Edge.Bottom, Loc.T("Bottom"), Edge.Right, Loc.T("Right"), Edge.Top, Loc.T("Top"));
+        Segments(c, Loc.T("Alignment"), Loc.T("Where along the edge the dock sits."), () => Pos().Align, v => Pos().Align = v,
+            Align.Start, Loc.T("Start"), Align.Center, Loc.T("Center"), Align.End, Loc.T("End"));
+        Slider(c, Loc.T("Horizontal offset"), Loc.T("Moves the dock left (negative) or right (positive) on this display."), -1200, 1200, 1, Loc.T("px"), () => Pos().OffsetX, v => Pos().OffsetX = v);
+        Slider(c, Loc.T("Vertical offset"), Loc.T("Moves the dock up (negative) or down (positive) on this display."), -1200, 1200, 1, Loc.T("px"), () => Pos().OffsetY, v => Pos().OffsetY = v);
+        Row(c, Loc.T("Reset offsets"), Loc.T("Puts the dock back in its default spot on this display."), Btn(Loc.T("Reset"), () => { Pos().OffsetX = 0; Pos().OffsetY = 0; App.Changed(); }));
+        Note(c, Loc.T("Edge, alignment and offsets are remembered separately for each display."));
     }
 
     // ---------- Presets ----------
     void BuildPresets()
     {
         var p = AddPage("Presets", "", 0xFF375F, false);
-        var c = AddCard(p, "Built-in presets");
+        var c = AddCard(p, Loc.T("Built-in presets"));
         var wrap = new WrapPanel { Margin = new Thickness(10, 12, 10, 10) };
         foreach (var name in Presets.BuiltIn)
         {
@@ -953,15 +1002,15 @@ class SettingsWindow : Window
             var pic = new Border { CornerRadius = new CornerRadius(10), Height = 88, ClipToBounds = true, Child = new DockPreview(look, false) };
             pic.Clip = new RectangleGeometry(new Rect(0, 0, 198, 88), 10, 10);
             tile.Children.Add(pic);
-            tile.Children.Add(new TextBlock { Text = n, FontSize = 13, Margin = new Thickness(2, 7, 0, 2) });
-            var b = new Button { Content = tile, ToolTip = "Apply the " + n + " look. Your items, displays and shortcuts are kept.", Margin = new Thickness(4) };
+            tile.Children.Add(new TextBlock { Text = Loc.T(n), FontSize = 13, Margin = new Thickness(2, 7, 0, 2) });
+            var b = new Button { Content = tile, ToolTip = Loc.F("Apply the {0} look. Your items, displays and shortcuts are kept.", Loc.T(n)), Margin = new Thickness(4) };
             b.SetResourceReference(StyleProperty, "Bare");
             b.Click += delegate { S.ApplyPreset(Presets.Get(n)); App.Changed(); };
             wrap.Children.Add(b);
         }
-        Add(c, wrap, "built-in presets " + string.Join(" ", Presets.BuiltIn));
+        Add(c, wrap, Loc.T("built-in presets ") + string.Join(" ", Presets.BuiltIn));
 
-        c = AddCard(p, "Your presets");
+        c = AddCard(p, Loc.T("Your presets"));
         var nameBox = new TextBox { Width = 220 };
         var list = new ListBox { Height = 150, Margin = new Thickness(12, 10, 12, 6) };
         Action reload = () =>
@@ -975,32 +1024,32 @@ class SettingsWindow : Window
         Func<string> selected = () =>
         {
             var n = list.SelectedItem as string;
-            if (n == null) throw new InvalidOperationException("Select a preset in the list first.");
+            if (n == null) throw new InvalidOperationException(Loc.T("Select a preset in the list first."));
             return n;
         };
-        Row(c, "Save the current look as a preset", "Saves appearance, layout, animation and behavior settings under this name.",
-            Hor(nameBox, Btn("Save", () => { Store.SavePreset(nameBox.Text, S); reload(); list.SelectedItem = nameBox.Text.Trim(); }, true)));
-        Add(c, list, "custom saved presets list");
+        Row(c, Loc.T("Save the current look as a preset"), Loc.T("Saves appearance, layout, animation and behavior settings under this name."),
+            Hor(nameBox, Btn(Loc.T("Save"), () => { Store.SavePreset(nameBox.Text, S); reload(); list.SelectedItem = nameBox.Text.Trim(); }, true)));
+        Add(c, list, Loc.T("custom saved presets list"));
         var actions = Hor(
-            Btn("Apply", () => { S.ApplyPreset(Store.LoadPreset(selected())); App.Changed(); }, true),
-            Btn("Rename to Name Above", () => { Store.RenamePreset(selected(), nameBox.Text); reload(); }),
-            Btn("Delete", () => { var n = selected(); if (Confirm("Delete the preset \"" + n + "\"?")) { Store.DeletePreset(n); reload(); } }),
-            Btn("Export…", () =>
+            Btn(Loc.T("Apply"), () => { S.ApplyPreset(Store.LoadPreset(selected())); App.Changed(); }, true),
+            Btn(Loc.T("Rename to Name Above"), () => { Store.RenamePreset(selected(), nameBox.Text); reload(); }),
+            Btn(Loc.T("Delete"), () => { var n = selected(); if (Confirm(Loc.F("Delete the preset “{0}”?", n))) { Store.DeletePreset(n); reload(); } }),
+            Btn(Loc.T("Export…"), () =>
             {
                 var n = selected();
-                var dlg = new Microsoft.Win32.SaveFileDialog { FileName = n + ".json", Filter = "Liquid Dock preset (*.json)|*.json" };
+                var dlg = new Microsoft.Win32.SaveFileDialog { FileName = n + ".json", Filter = Loc.T("Liquid Dock preset (*.json)|*.json") };
                 if (dlg.ShowDialog(this) == true) Store.ExportPreset(Store.LoadPreset(n), dlg.FileName);
             }),
-            Btn("Import…", () =>
+            Btn(Loc.T("Import…"), () =>
             {
-                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Liquid Dock preset (*.json)|*.json|All files|*.*" };
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = Loc.T("Liquid Dock preset (*.json)|*.json|All files|*.*") };
                 if (dlg.ShowDialog(this) != true) return;
                 string name = Store.ImportPreset(dlg.FileName);
                 reload();
                 list.SelectedItem = name;
             }));
         actions.Margin = new Thickness(10, 4, 16, 14);
-        Add(c, actions, "apply rename delete export import preset");
+        Add(c, actions, Loc.T("apply rename delete export import preset"));
         reload();
     }
 
@@ -1024,10 +1073,10 @@ class SettingsWindow : Window
             ColumnDefinitions.Add(new ColumnDefinition());
             var left = new StackPanel();
             left.Children.Add(list);
-            var add = new Button { Content = "+  Add", Margin = new Thickness(0, 8, 6, 0) };
+            var add = new Button { Content = Loc.T("+  Add"), Margin = new Thickness(0, 8, 6, 0) };
             add.SetResourceReference(StyleProperty, "AccentButton");
             add.Click += delegate { AddMenu(add).IsOpen = true; };
-            left.Children.Add(Hor(add, Tool("", "Remove", Remove), Tool("", "Move up", () => Move(-1)), Tool("", "Move down", () => Move(1))));
+            left.Children.Add(Hor(add, Tool("", Loc.T("Remove"), Remove), Tool("", Loc.T("Move up"), () => Move(-1)), Tool("", Loc.T("Move down"), () => Move(1))));
             Children.Add(left);
             var scroll = new ScrollViewer { Content = details, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 380 };
             SetColumn(scroll, 1);
@@ -1091,13 +1140,14 @@ class SettingsWindow : Window
         {
             switch (s.Kind)
             {
-                case ItemKind.App: return Shell.IsFile(s.Path) ? s.Path : "App";
-                case ItemKind.Divider: return s.Line ? "Divider" : "Spacer";
-                case ItemKind.Folder: return "Folder  ·  " + (s.Children == null ? 0 : s.Children.Count) + " apps";
-                case ItemKind.Clock: return "Widget  ·  clock";
-                case ItemKind.Battery: return "Widget  ·  battery";
-                case ItemKind.ControlCenter: return "Quick settings panel";
-                default: return "Widget  ·  now playing";
+                case ItemKind.App: return Shell.IsFile(s.Path) ? s.Path : Loc.T("App");
+                case ItemKind.Divider: return s.Line ? Loc.T("Divider") : Loc.T("Spacer");
+                case ItemKind.Folder: return Loc.T("Folder  ·  ") + (s.Children == null ? 0 : s.Children.Count) + Loc.T(" apps");
+                case ItemKind.Clock: return Loc.T("Widget  ·  clock");
+                case ItemKind.Battery: return Loc.T("Widget  ·  battery");
+                case ItemKind.ControlCenter: return Loc.T("Quick settings panel");
+                case ItemKind.Launcher: return Loc.T("Search and open applications");
+                default: return Loc.T("Widget  ·  now playing");
             }
         }
 
@@ -1107,12 +1157,13 @@ class SettingsWindow : Window
             switch (s.Kind)
             {
                 case ItemKind.App: return Shell.DisplayName(s.Path);
-                case ItemKind.Divider: return "Divider";
-                case ItemKind.Folder: return "Folder";
-                case ItemKind.Clock: return "Clock";
-                case ItemKind.Battery: return "Battery";
-                case ItemKind.ControlCenter: return "Control Center";
-                default: return "Now Playing";
+                case ItemKind.Divider: return Loc.T("Divider");
+                case ItemKind.Folder: return Loc.T("Folder");
+                case ItemKind.Clock: return Loc.T("Clock");
+                case ItemKind.Battery: return Loc.T("Battery");
+                case ItemKind.ControlCenter: return Loc.T("Control Center");
+                case ItemKind.Launcher: return Loc.T("Applications");
+                default: return Loc.T("Now Playing");
             }
         }
 
@@ -1183,7 +1234,7 @@ class SettingsWindow : Window
 
         static IEnumerable<string> PickFiles(Window owner)
         {
-            var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "Choose apps, shortcuts or files", Filter = "Apps and shortcuts|*.exe;*.lnk;*.url;*.appref-ms;*.bat;*.cmd|All files|*.*" };
+            var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = Loc.T("Choose apps, shortcuts or files"), Filter = Loc.T("Apps and shortcuts|*.exe;*.lnk;*.url;*.appref-ms;*.bat;*.cmd|All files|*.*") };
             return dlg.ShowDialog(owner) == true ? dlg.FileNames : new string[0];
         }
 
@@ -1191,8 +1242,8 @@ class SettingsWindow : Window
         {
             var m = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
             Action<ItemsControl, string, Action> add = (parent, h, a) => { var mi = new MenuItem { Header = h }; if (a != null) mi.Click += delegate { a(); }; parent.Items.Add(mi); };
-            add(m, "Application or File…", () => { foreach (var f in PickFiles(w)) Insert(new ItemSpec { Kind = ItemKind.App, Path = f }); });
-            var running = new MenuItem { Header = "Running App" };
+            add(m, Loc.T("Application or File…"), () => { foreach (var f in PickFiles(w)) Insert(new ItemSpec { Kind = ItemKind.App, Path = f }); });
+            var running = new MenuItem { Header = Loc.T("Running App") };
             var groups = App.Dock == null ? new List<AppGroup>() : App.Dock.Core.Groups;
             foreach (var g in groups.Where(g => !S.Items.Any(i => i.Kind == ItemKind.App && g.Keys.Contains(i.Path))))
             {
@@ -1202,13 +1253,14 @@ class SettingsWindow : Window
             running.IsEnabled = running.Items.Count > 0;
             m.Items.Add(running);
             m.Items.Add(new Separator());
-            add(m, "Divider", () => Insert(new ItemSpec { Kind = ItemKind.Divider }));
-            add(m, "Folder", () => Insert(new ItemSpec { Kind = ItemKind.Folder, Name = "Folder", Children = new List<ItemSpec>() }));
+            add(m, Loc.T("Divider"), () => Insert(new ItemSpec { Kind = ItemKind.Divider }));
+            add(m, Loc.T("Folder"), () => Insert(new ItemSpec { Kind = ItemKind.Folder, Children = new List<ItemSpec>() }));
             m.Items.Add(new Separator());
-            add(m, "Clock Widget", () => Insert(new ItemSpec { Kind = ItemKind.Clock }));
-            add(m, "Battery Widget", () => Insert(new ItemSpec { Kind = ItemKind.Battery }));
-            add(m, "Now Playing Widget", () => Insert(new ItemSpec { Kind = ItemKind.Media }));
-            add(m, "Control Center", () => Insert(new ItemSpec { Kind = ItemKind.ControlCenter }));
+            add(m, Loc.T("Clock Widget"), () => Insert(new ItemSpec { Kind = ItemKind.Clock }));
+            add(m, Loc.T("Battery Widget"), () => Insert(new ItemSpec { Kind = ItemKind.Battery }));
+            add(m, Loc.T("Now Playing Widget"), () => Insert(new ItemSpec { Kind = ItemKind.Media }));
+            add(m, Loc.T("Control Center"), () => Insert(new ItemSpec { Kind = ItemKind.ControlCenter }));
+            add(m, Loc.T("Applications"), () => Insert(new ItemSpec { Kind = ItemKind.Launcher }));
             return m;
         }
 
@@ -1225,14 +1277,14 @@ class SettingsWindow : Window
             var s = Selected;
             if (s == null)
             {
-                details.Children.Add(Label("Select an item to edit it, or use + Add.", 4));
+                details.Children.Add(Label(Loc.T("Select an item to edit it, or use + Add."), 4));
                 return;
             }
             details.Children.Add(new TextBlock { Text = NameOf(s), FontSize = 16, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
             details.Children.Add(Label(Describe(s), 2));
             if (s.Kind != ItemKind.Divider)
             {
-                details.Children.Add(Label("Label (leave empty for the automatic name)"));
+                details.Children.Add(Label(Loc.T("Label (leave empty for the automatic name)")));
                 var name = new TextBox { Text = s.Name ?? "", MaxWidth = 320, HorizontalAlignment = HorizontalAlignment.Left, Width = 280 };
                 name.TextChanged += delegate { s.Name = name.Text.Trim() == "" ? null : name.Text; shown = null; App.Changed(); };
                 details.Children.Add(name);
@@ -1240,9 +1292,9 @@ class SettingsWindow : Window
             switch (s.Kind)
             {
                 case ItemKind.App:
-                    details.Children.Add(Label("Opens"));
+                    details.Children.Add(Label(Loc.T("Opens")));
                     details.Children.Add(new TextBlock { Text = s.Path, TextWrapping = TextWrapping.Wrap, FontSize = 12, MaxWidth = 320, HorizontalAlignment = HorizontalAlignment.Left });
-                    var change = new Button { Content = "Change…", Margin = new Thickness(0, 10, 6, 0) };
+                    var change = new Button { Content = Loc.T("Change…"), Margin = new Thickness(0, 10, 6, 0) };
                     change.Click += delegate
                     {
                         var f = PickFiles(w).FirstOrDefault();
@@ -1254,7 +1306,7 @@ class SettingsWindow : Window
                     var panel = Hor(change);
                     if (Shell.IsFile(s.Path))
                     {
-                        var reveal = new Button { Content = "Show in File Explorer", Margin = new Thickness(0, 10, 6, 0) };
+                        var reveal = new Button { Content = Loc.T("Show in File Explorer"), Margin = new Thickness(0, 10, 6, 0) };
                         reveal.Click += delegate { Process.Start("explorer.exe", "/select,\"" + s.Path + "\""); };
                         panel.Children.Add(reveal);
                     }
@@ -1266,19 +1318,19 @@ class SettingsWindow : Window
                     line.SetResourceReference(StyleProperty, "Switch");
                     RoutedEventHandler h = delegate { s.Line = line.IsChecked == true; App.Changed(); };
                     line.Checked += h; line.Unchecked += h;
-                    details.Children.Add(Label("Show line"));
+                    details.Children.Add(Label(Loc.T("Show line")));
                     details.Children.Add(line);
-                    details.Children.Add(Label("Width"));
+                    details.Children.Add(Label(Loc.T("Width")));
                     var width = new Slider { Minimum = 2, Maximum = 80, Value = s.Width, Width = 240, HorizontalAlignment = HorizontalAlignment.Left, TickFrequency = 1, IsSnapToTickEnabled = true };
-                    var wl = new TextBlock { Text = Math.Round(s.Width) + " px", Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-                    width.ValueChanged += delegate { s.Width = width.Value; wl.Text = Math.Round(s.Width) + " px"; App.Changed(); };
+                    var wl = new TextBlock { Text = Math.Round(s.Width) + Loc.T(" px"), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                    width.ValueChanged += delegate { s.Width = width.Value; wl.Text = Math.Round(s.Width) + Loc.T(" px"); App.Changed(); };
                     details.Children.Add(Hor(width, wl));
-                    details.Children.Add(Label("Tip: in the dock, drag a divider sideways to move it, or up and down to resize all icons."));
+                    details.Children.Add(Label(Loc.T("Tip: in the dock, drag a divider sideways to move it, or up and down to resize all icons.")));
                     break;
 
                 case ItemKind.Folder:
                     if (s.Children == null) s.Children = new List<ItemSpec>();
-                    details.Children.Add(Label("Apps in this folder"));
+                    details.Children.Add(Label(Loc.T("Apps in this folder")));
                     var kids = new ListBox { Height = 150, MaxWidth = 340, HorizontalAlignment = HorizontalAlignment.Stretch };
                     Action fill = () =>
                     {
@@ -1292,7 +1344,7 @@ class SettingsWindow : Window
                     fill();
                     details.Children.Add(kids);
                     Func<ItemSpec> kid = () => kids.SelectedItem is ListBoxItem ? ((ListBoxItem)kids.SelectedItem).Tag as ItemSpec : null;
-                    var addKid = new Button { Content = "Add Apps…", Margin = new Thickness(0, 8, 6, 0) };
+                    var addKid = new Button { Content = Loc.T("Add Apps…"), Margin = new Thickness(0, 8, 6, 0) };
                     addKid.Click += delegate { foreach (var f in PickFiles(w)) s.Children.Add(new ItemSpec { Kind = ItemKind.App, Path = f }); App.Changed(); fill(); };
                     Action<int> moveKid = d =>
                     {
@@ -1304,22 +1356,22 @@ class SettingsWindow : Window
                         App.Changed(); fill(); kids.SelectedIndex = j;
                     };
                     details.Children.Add(Hor(addKid,
-                        Tool("", "Remove from folder", () => { var k = kid(); if (k != null) { s.Children.Remove(k); App.Changed(); fill(); } }),
-                        Tool("", "Move up", () => moveKid(-1)), Tool("", "Move down", () => moveKid(1))));
+                        Tool("", Loc.T("Remove from folder"), () => { var k = kid(); if (k != null) { s.Children.Remove(k); App.Changed(); fill(); } }),
+                        Tool("", Loc.T("Move up"), () => moveKid(-1)), Tool("", Loc.T("Move down"), () => moveKid(1))));
                     break;
 
                 case ItemKind.Clock:
-                    details.Children.Add(Label("Shows the time. Click it in the dock for a large clock with the date."));
+                    details.Children.Add(Label(Loc.T("Shows the time. Click it in the dock for a large clock with the date.")));
                     break;
                 case ItemKind.Battery:
                     details.Children.Add(Label(Widgets.HasBattery || SystemParameters.PowerLineStatus != PowerLineStatus.Online
-                        ? "Shows the battery level. Click it in the dock for details." : "This PC has no battery, so the widget shows “AC”."));
+                        ? Loc.T("Shows the battery level. Click it in the dock for details.") : Loc.T("This PC has no battery, so the widget shows “AC”.")));
                     break;
                 case ItemKind.Media:
-                    details.Children.Add(Label("Shows what's playing in any app that supports Windows media controls (Spotify, browsers, Media Player…). Click for album art and play / pause / skip."));
+                    details.Children.Add(Label(Loc.T("Shows what's playing in any app that supports Windows media controls (Spotify, browsers, Media Player…). Click for album art and play / pause / skip.")));
                     break;
                 case ItemKind.ControlCenter:
-                    details.Children.Add(Label("Click it in the dock for Wi-Fi, Bluetooth, sound, brightness and other quick settings. Choose the controls on the Control Center page."));
+                    details.Children.Add(Label(Loc.T("Click it in the dock for Wi-Fi, Bluetooth, sound, brightness and other quick settings. Choose the controls on the Control Center page.")));
                     break;
             }
         }

@@ -138,14 +138,14 @@ static class GlassLook
 
     static Pen P(Brush b, double t) { var p = new Pen(b, t); p.Freeze(); return p; }
 
-    static Look Get(Settings s, bool light, bool blur, double minTint)
+    static Look Get(Settings s, bool light, bool blur, double minTint, double? opacity)
     {
-        string key = string.Join("|", s.Tint, s.TintOpacity, s.Reflection, s.Border, s.Shadow, light, blur, minTint);
+        string key = string.Join("|", s.Tint, s.TintOpacity, s.Reflection, s.Border, s.Shadow, light, blur, minTint, opacity);
         Look l;
         if (cache.TryGetValue(key, out l)) return l;
         if (cache.Count > 32) cache.Clear();
         double refl = s.Reflection / 100, border = s.Border / 100, shadow = s.Shadow / 100;
-        double a = Math.Max(minTint, Math.Min(0.97, s.TintOpacity / 100 + (blur ? 0 : 0.6)));
+        double a = opacity.HasValue ? Math.Max(0, Math.Min(1, opacity.Value)) : Math.Max(minTint, Math.Min(0.97, s.TintOpacity / 100 + (blur ? 0 : 0.6)));
         var tint = TintColor(s, light);
         var top = Color.FromArgb((byte)(Math.Min(1, a + 0.05 * refl) * 255), (byte)(tint.R + (255 - tint.R) * 0.1 * refl), (byte)(tint.G + (255 - tint.G) * 0.1 * refl), (byte)(tint.B + (255 - tint.B) * 0.1 * refl));
         var bottom = Color.FromArgb((byte)(a * 255), tint.R, tint.G, tint.B);
@@ -170,10 +170,10 @@ static class GlassLook
         return l;
     }
 
-    public static void Draw(DrawingContext dc, Rect r, double radius, Settings s, bool light, bool blur, double minTint = 0)
+    public static void Draw(DrawingContext dc, Rect r, double radius, Settings s, bool light, bool blur, double minTint = 0, double? opacity = null)
     {
         if (r.Width <= 2 || r.Height <= 2) return;
-        var l = Get(s, light, blur, minTint);
+        var l = Get(s, light, blur, minTint, opacity);
         radius = Math.Max(0, Math.Min(radius, Math.Min(r.Width, r.Height) / 2));
         for (int i = 0; i < l.Shadow.Length; i++)
         {
@@ -199,10 +199,11 @@ class GlassBackdrop : FrameworkElement
     public double Radius = 18, MinTint;
     public Func<Settings> Look = () => App.S;
     public bool BlurBehind;
+    public double? OpacityOverride;
     protected override void OnRender(DrawingContext dc)
     {
         var r = new Rect(0, 0, ActualWidth, ActualHeight);
-        GlassLook.Draw(dc, r, Radius, Look(), Theme.Light, BlurBehind, MinTint);
+        GlassLook.Draw(dc, r, Radius, Look(), Theme.Light, BlurBehind, MinTint, OpacityOverride);
     }
 }
 

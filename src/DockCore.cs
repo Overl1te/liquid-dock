@@ -23,7 +23,15 @@ public class DockItem
     public bool Pinned { get { return Spec != null; } }
     public bool IsTile { get { return Kind != ItemKind.Divider && Kind != ItemKind.AutoSep; } }
     public bool Running { get { return Windows.Count > 0; } }
-    public string Name { get { return Spec != null && !string.IsNullOrWhiteSpace(Spec.Name) ? Spec.Name : AutoName; } }
+    public string Name
+    {
+        get
+        {
+            if (Spec != null && !string.IsNullOrWhiteSpace(Spec.Name)) return Spec.Name;
+            if (Kind == ItemKind.App && Keys.Contains(Apps.SettingsApplicationPath)) return Loc.T("Liquid Dock Settings");
+            return AutoName;
+        }
+    }
 
     public static DockItem ForSpec(ItemSpec s) { var d = new DockItem { Spec = s, Kind = s.Kind, Presence = new Anim(0) }; d.Presence.T = 1; d.Refresh(); return d; }
 
@@ -42,14 +50,15 @@ public class DockItem
         switch (Kind)
         {
             case ItemKind.Folder:
-                AutoName = "Folder";
+                AutoName = Loc.T("Folder");
                 Children = (Spec.Children ?? new List<ItemSpec>()).Take(9).Select(c => Shell.Icon(c.Path)).ToList();
                 break;
-            case ItemKind.Clock: AutoName = "Clock"; break;
-            case ItemKind.Battery: AutoName = "Battery"; break;
-            case ItemKind.Media: AutoName = "Now Playing"; break;
-            case ItemKind.ControlCenter: AutoName = "Control Center"; break;
-            case ItemKind.Divider: AutoName = "Divider"; break;
+            case ItemKind.Clock: AutoName = Loc.T("Clock"); break;
+            case ItemKind.Battery: AutoName = Loc.T("Battery"); break;
+            case ItemKind.Media: AutoName = Loc.T("Now Playing"); break;
+            case ItemKind.ControlCenter: AutoName = Loc.T("Control Center"); break;
+            case ItemKind.Launcher: AutoName = Loc.T("Applications"); break;
+            case ItemKind.Divider: AutoName = Loc.T("Divider"); break;
         }
     }
 
@@ -185,13 +194,13 @@ class DockCore
     {
         switch (it.Kind)
         {
-            case ItemKind.Clock: return DateTime.Now.ToString("t") + "  ·  " + DateTime.Now.ToString("dddd, d MMMM");
+            case ItemKind.Clock: return DateTime.Now.ToString("t", Loc.Culture) + "  ·  " + DateTime.Now.ToString("dddd, d MMMM", Loc.Culture);
             case ItemKind.Battery:
-                return !Widgets.HasBattery ? "Plugged in (no battery)"
-                    : "Battery " + Widgets.Battery + "%" + (Widgets.Charging ? "  ·  Charging" : Widgets.MinutesLeft > 0 ? "  ·  " + Widgets.MinutesLeft / 60 + " h " + Widgets.MinutesLeft % 60 + " min left" : "");
+                return !Widgets.HasBattery ? Loc.T("Plugged in (no battery)")
+                    : Loc.T("Battery ") + Widgets.Battery + "%" + (Widgets.Charging ? Loc.T("  ·  Charging") : Widgets.MinutesLeft > 0 ? "  ·  " + Widgets.MinutesLeft / 60 + Loc.T(" h ") + Widgets.MinutesLeft % 60 + Loc.T(" min left") : "");
             case ItemKind.Media:
-                return !Widgets.HasMedia ? "Nothing playing" : (Widgets.Title ?? "") + (string.IsNullOrEmpty(Widgets.Artist) ? "" : "  —  " + Widgets.Artist);
-            case ItemKind.Folder: return it.Name + "  ·  " + (it.Spec.Children == null ? 0 : it.Spec.Children.Count) + " items";
+                return !Widgets.HasMedia ? Loc.T("Nothing playing") : (Widgets.Title ?? "") + (string.IsNullOrEmpty(Widgets.Artist) ? "" : "  —  " + Widgets.Artist);
+            case ItemKind.Folder: return it.Name + "  ·  " + (it.Spec.Children == null ? 0 : it.Spec.Children.Count) + Loc.T(" items");
             default: return it.Name ?? "";
         }
     }
@@ -405,7 +414,7 @@ class DockCore
             dc.PushOpacity(RemoveMode && DragItem.Pinned ? 0.45 : 0.92);
             DrawTile(dc, DragItem, r, Light, Dpi);
             dc.Pop();
-            if (RemoveMode && DragItem.Pinned) DrawBubble(dc, "Remove", new Point(p.X, r.Top - 6), ink, 1);
+            if (RemoveMode && DragItem.Pinned) DrawBubble(dc, Loc.T("Remove"), new Point(p.X, r.Top - 6), ink, 1);
         }
         if (LabelA > 0.01 && HoverItem != null && Items.Contains(HoverItem) && HoverItem.IsTile)
         {
@@ -491,6 +500,16 @@ class DockCore
             new FormattedText(t, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, FaceBold, Math.Max(1, em), b, dpi);
         switch (it.Kind)
         {
+            case ItemKind.Launcher:
+                dc.DrawRoundedRectangle(TileDark, null, r, rad, rad);
+                double step = s * 0.19, unit = s * 0.115;
+                for (int row = 0; row < 3; row++)
+                    for (int col = 0; col < 3; col++)
+                    {
+                        var launchCell = new Rect(c.X + (col - 1) * step - unit / 2, c.Y + (row - 1) * step - unit / 2, unit, unit);
+                        dc.DrawRoundedRectangle(White, null, launchCell, unit * 0.27, unit * 0.27);
+                    }
+                return;
             case ItemKind.App:
                 if (it.Icon != null) { dc.DrawImage(it.Icon, r); return; }
                 dc.DrawRoundedRectangle(GetInk(light).Placeholder, null, r, rad, rad);

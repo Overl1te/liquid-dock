@@ -30,6 +30,306 @@ static class SelfTest
         return failures == 0 ? 0 : 1;
     }
 
+
+    public static int LanguageUi()
+    {
+        Store.Dir = Path.Combine(Path.GetTempPath(), "LiquidDockLanguageQA-" + Guid.NewGuid().ToString("N"));
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Glass.Disabled = true;
+        App.S = new Settings { UiLanguage = "en", Scale = 85, HideDelay = 350, Maximized = MaximizedMode.Hide };
+        App.S.Items = Settings.DefaultItems();
+        int count = App.S.Items.Count;
+        Loc.Activate("en");
+        Theme.Install(app);
+        try
+        {
+            App.OpenSettings("General");
+            Pump(200);
+            var english = App.SettingsWin;
+            Check(english.Title == "Liquid Dock Settings", "settings window starts in English");
+            var settingsPath = Apps.SettingsApplicationPath;
+            Func<List<AppGroup>> own = () => Apps.Running()
+                .Where(g => string.Equals(g.Path, settingsPath, StringComparison.OrdinalIgnoreCase)).ToList();
+            var core = new DockCore(App.S);
+            core.SyncSpecs();
+            core.SetRunning(own());
+            var openSettings = own();
+            Check(openSettings.Count == 1 && openSettings[0].Windows.SequenceEqual(new[] { english.DockWindowHandle }),
+                "only the real Settings HWND gets a dock entry");
+            Check(core.Items.Count(i => i.Running && i.Name == "Liquid Dock Settings") == 1,
+                "Settings is one running tile in the dock");
+            english.WindowState = WindowState.Minimized;
+            Pump(120);
+            Check(N.IsIconic(english.DockWindowHandle) && own().Count == 1, "minimized Settings stays in the dock");
+            Apps.Focus(english.DockWindowHandle);
+            Pump(120);
+            Check(!N.IsIconic(english.DockWindowHandle), "focusing the dock entry restores Settings");
+            var russian = UiNodes(english).OfType<RadioButton>().Single(b => Equals(b.Content, "Русский"));
+            russian.IsChecked = true;
+            Pump(350);
+            var translated = App.SettingsWin;
+            Check(translated != english && translated.Title == "Настройки Liquid Dock", "Russian switch rebuilds live settings in Russian");
+            foreach (string page in new[] { "General", "Layout", "Items", "Appearance", "Animations", "Behavior", "Control Center", "Displays", "Presets", "Start menu" })
+            {
+                translated.ShowPage(page);
+                Pump(40);
+                Check(UiNodes(translated).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == Loc.T(page)),
+                    "Russian page rendered: " + page);
+            }
+            translated.ShowPage("General");
+            Pump(100);
+            Check(Store.Load().UiLanguage == "ru" && Store.Load().Items.Count == count, "Russian preference saved without altering dock items");
+            var cc = new ControlCenterView(() => { });
+            cc.Measure(new Size(700, 700));
+            cc.Arrange(new Rect(0, 0, 700, 700));
+            Check(UiNodes(cc).OfType<Button>().Any(b => Equals(b.Content, "Настроить элементы управления…")), "Control Center builds with Russian controls");
+            var back = UiNodes(translated).OfType<RadioButton>().Single(b => Equals(b.Content, "English"));
+            back.IsChecked = true;
+            Pump(350);
+            Check(App.SettingsWin.Title == "Liquid Dock Settings" && Store.Load().UiLanguage == "en", "switching back updates the window and persists English");
+            var saved = Store.Load();
+            Check(saved.Scale == 85 && saved.HideDelay == 350 && saved.Maximized == MaximizedMode.Hide, "switch preserves size, hide delay and maximized mode");
+            var reopen = own();
+            Check(reopen.Count == 1 && reopen[0].Windows.SequenceEqual(new[] { App.SettingsWin.DockWindowHandle }),
+                "recreated Settings replaces its old window instead of duplicating the dock entry");
+            App.SettingsWin.Close();
+            Pump(100);
+            core.SetRunning(own());
+            Check(own().Count == 0 && !core.Items.Any(i => i.Keys.Contains(settingsPath) && i.Running),
+                "closing Settings removes the running tile");
+        }
+        catch (Exception e) { Console.WriteLine("CRASH " + e); failures++; }
+        finally { if (App.SettingsWin != null) App.SettingsWin.Close(); app.Shutdown(); }
+        return failures == 0 ? 0 : 1;
+    }
+
+    internal static int EndTaskWindow()
+    {
+        var app = new Application();
+        var w = new Window { Title = "Liquid Dock QA process", Width = 300, Height = 140, ShowInTaskbar = false, ShowActivated = false };
+        w.Closing += (sender, e) => e.Cancel = true; // this disposable window intentionally refuses ordinary close
+        return app.Run(w);
+    }
+
+    internal static int EndTaskUi()
+    {
+        System.Diagnostics.Process child = null;
+        try
+        {
+            child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName, "--qa-end-task-window") { UseShellExecute = false });
+            IntPtr window = IntPtr.Zero;
+            for (int i = 0; i < 60 && window == IntPtr.Zero; i++)
+            {
+                N.EnumWindows((h, unused) =>
+                {
+                    uint pid;
+                    N.GetWindowThreadProcessId(h, out pid);
+                    if (pid == (uint)child.Id && N.WindowText(h) == "Liquid Dock QA process") { window = h; return false; }
+                    return true;
+                }, IntPtr.Zero);
+                if (window == IntPtr.Zero) System.Threading.Thread.Sleep(100);
+            }
+            Check(window != IntPtr.Zero, "QA disposable app window opened");
+            if (window == IntPtr.Zero) return 1;
+            var targets = EndTask.ForWindows(new[] { window, window, IntPtr.Zero });
+            Check(targets.Count == 1 && targets[0].Pid == (uint)child.Id, "only the selected app process is captured once");
+            if (targets.Count != 1 || targets[0].Pid != (uint)child.Id) return 1;
+            var target = targets[0];
+            N.PostMessage(window, N.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            Check(!child.WaitForExit(600), "normal Close does not kill an app that cancels closing");
+            Check(!EndTask.TryEnd(new EndTask.Target(target.Pid, target.Started - 1, target.Image)) && !child.HasExited,
+                "a stale process identity never ends a task");
+            Check(!EndTask.TryEnd(new EndTask.Target((uint)System.Diagnostics.Process.GetCurrentProcess().Id, target.Started, target.Image)),
+                "dock process itself is excluded");
+            Check(EndTask.TryEnd(target) && child.WaitForExit(4000), "End Task terminates the selected disposable app");
+            return failures == 0 ? 0 : 1;
+        }
+        catch (Exception e) { Console.WriteLine("CRASH " + e); return 1; }
+        finally
+        {
+            if (child != null)
+            {
+                try { if (!child.HasExited) child.Kill(); } catch { }
+                child.Dispose();
+            }
+        }
+    }
+
+    internal static int LauncherUi()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Loc.Activate("ru");
+        Theme.Install(app);
+        string ran = null;
+        var apps = new[] { new LaunchEntry("Тестовый браузер", "browser"), new LaunchEntry("Калькулятор", "calculator"),
+            new LaunchEntry("КАЛЬКУЛЯТОР", "duplicate"), new LaunchEntry("Telegram", "telegram") };
+        var w = new LauncherWindow(apps, path => ran = path, false);
+        try
+        {
+            w.Show();
+            Pump(150);
+            Check(w.Title == "Пуск" && w.MatchCount == 3, "launcher renders Russian UI and deduplicates applications");
+            Check(w.SearchAlignmentForTest() <= 1.1, "empty search caret lines up with its hint");
+            var normalPower = w.CreatePowerMenu(false);
+            var hibernatePower = w.CreatePowerMenu(true);
+            Check(normalPower.Items.OfType<MenuItem>().Count() == 4 && hibernatePower.Items.OfType<MenuItem>().Count() == 5 &&
+                  normalPower.Items.OfType<MenuItem>().All(m => m.Icon != null) &&
+                  hibernatePower.Items.OfType<MenuItem>().Any(m => (string)m.Header == Loc.T("Hibernate")) &&
+                  normalPower.Items.OfType<MenuItem>().Any(m => (string)m.Header == Loc.T("Lock")),
+                  "power includes icon-backed Lock and shows Hibernate only when available");
+            Console.WriteLine("Native Hibernate available: " + StartActions.CanHibernate());
+            var win = new WinTapState();
+            Check(!win.Update(0x5B, false, false) && win.Update(0x5B, true, false), "Win alone opens Liquid Dock Start");
+            Check(!win.Update(0x5C, false, false) && !win.Update(0x45, false, false) &&
+                !win.Update(0x5C, true, false), "Win+E reaches Windows unchanged");
+            Check(!win.Update(0x5B, false, true) && !win.Update(0x5B, true, false), "a held modifier prevents a Win tap");
+            Check(!win.Update(0x5C, true, false), "an unmatched release does not open Start");
+            Check(!win.Update(0x5B, false, false) && !win.Update(0x5B, false, false) && win.Update(0x5B, true, false),
+                "a repeated Win down opens only on release");
+            Check(Store.Parse(Store.ToJson(new Settings { StartOnWinTap = true })).StartOnWinTap,
+                "Win replacement can be enabled and persists");
+            var startPrefs = Store.Parse("{\"StartWidth\":670,\"StartHeight\":520,\"StartOpacity\":71,\"StartCategoryGap\":24,\"StartDockGap\":14,\"StartShowPinned\":false,\"StartShowCategories\":false,\"StartSearchSettings\":false,\"StartCloseMotion\":false}");
+            var startCopy = Store.Parse(Store.ToJson(startPrefs));
+            Check(startCopy.StartWidth == 670 && startCopy.StartHeight == 520 && startCopy.StartOpacity == 71 &&
+                startCopy.StartCategoryGap == 24 && startCopy.StartDockGap == 14 && !startCopy.StartShowPinned &&
+                !startCopy.StartShowCategories && !startCopy.StartSearchSettings && !startCopy.StartCloseMotion,
+                "extended Start preferences save and round trip");
+            Check(Store.Parse("{\"StartWidth\":9999,\"StartCategoryGap\":-1}").StartWidth == 1180 &&
+                Store.Parse("{\"StartCategoryGap\":-1}").StartCategoryGap == 6, "Start size and spacing are clamped");
+            var desktop = new N.RECT { Left = -1920, Top = 0, Right = 0, Bottom = 1080 };
+            foreach (var side in new[] { Edge.Bottom, Edge.Top, Edge.Left, Edge.Right })
+            {
+                var bar = side == Edge.Bottom ? new N.RECT { Left = -1400, Right = -600, Top = 995, Bottom = 1070 } :
+                    side == Edge.Top ? new N.RECT { Left = -1400, Right = -600, Top = 10, Bottom = 85 } :
+                    side == Edge.Left ? new N.RECT { Left = -1910, Right = -1835, Top = 240, Bottom = 840 } :
+                    new N.RECT { Left = -85, Right = -10, Top = 240, Bottom = 840 };
+                var menu = new StartDockAnchor(desktop, bar, side, 1.25).Bounds();
+                int gap = side == Edge.Bottom ? bar.Top - (menu.Bottom - 15) :
+                    side == Edge.Top ? menu.Top + 15 - bar.Bottom :
+                    side == Edge.Left ? menu.Left + 15 - bar.Right : bar.Left - (menu.Right - 15);
+                Check(gap == 5 && menu.Left + 15 >= desktop.Left && menu.Right - 15 <= desktop.Right,
+                    "Start touches the dock on " + side + " without overlap at 125% on a secondary screen");
+            }
+            foreach (int width in new[] { 780, 510, 330 })
+            {
+                var grid = new LauncherWindow.CategoryGrid();
+                for (int i = 0; i < 7; i++) grid.Children.Add(new Border());
+                grid.Measure(new Size(width, double.PositiveInfinity));
+                grid.Arrange(new Rect(0, 0, width, grid.DesiredSize.Height));
+                var rows = grid.Children.OfType<FrameworkElement>()
+                    .Select(c => System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(c)).GroupBy(r => r.Top).ToList();
+                Check(rows.Count > 1 && rows.All(r => Math.Abs((r.Min(c => c.Left) + r.Max(c => c.Right)) / 2 - width / 2.0) < .01),
+                    "every category row is centered at width " + width);
+            }
+            var home = UiNodes(w).OfType<TextBlock>().Select(x => x.Text).ToArray();
+            Check(new[] { "Закреплено", "Недавнее", "Категории" }.All(home.Contains) && !home.Contains("Папки"), "Start shows pinned apps, recents and one unified categories area");
+            Check(UiNodes(w).OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == Loc.T("Account")) &&
+                UiNodes(w).OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == Loc.T("Power")),
+                "Start shows profile and power controls without invoking them");
+            var categoryTile = UiNodes(w).OfType<Button>().First(b => System.Windows.Automation.AutomationProperties.GetName(b) == Loc.T(StartModel.Internet));
+            categoryTile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(270);
+            Check(w.CategoryModalOpenForTest && UiNodes(w).OfType<TextBlock>().Any(t => t.Text == "Категории") &&
+                UiNodes(w).OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == Loc.T("Close category")),
+                "category opens as a separate panel while the Start home stays mounted");
+            w.CloseCategoryForTest();
+            Pump(240);
+            Check(!w.CategoryModalOpenForTest && w.IsVisible, "closing the category returns to Start without closing it");
+            var closing = new LauncherWindow(apps, path => {}, false);
+            closing.Show(); Pump(230);
+            bool motion = SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+            closing.Close();
+            Check(motion ? closing.CloseAnimatesForTest && closing.IsVisible : !closing.IsVisible,
+                "Start closes with a transition unless Windows disables animations");
+            Pump(300);
+            Check(!closing.IsVisible, "Start really closes and releases its window after the animation");
+            w.SetQuery("  ТЕСТОВЫЙ брауз  ");
+            Check(w.MatchCount == 1 && w.LaunchFirst() && ran == "browser", "Enter activates only matching application");
+            var en = new LauncherWindow(apps, path => { throw new InvalidOperationException(); }, false);
+            en.SetQuery("unknown");
+            Check(en.MatchCount == 0 && !en.LaunchFirst(), "empty search results cannot launch anything");
+            en.SetQuery("telegram");
+            Check(!en.LaunchFirst(), "an app launch error is caught");
+            en.Close();
+            var previous = new Settings { Version = 3, Scale = 85, HideDelay = 350 };
+            previous.Migrate(); previous.Migrate();
+            Check(previous.Items.Count(i => i.Kind == ItemKind.Launcher) == 1 && previous.Scale == 85 && previous.HideDelay == 350,
+                "migration adds exactly one launcher without changing dock options");
+            var content = new Settings();
+            StartModel.TogglePin(content, "fake-calc");
+            Check(content.StartPinsConfigured && content.StartPins.SequenceEqual(new[] { "fake-calc" }), "Start pin stored independently of dock icons");
+            StartModel.TogglePin(content, "fake-calc");
+            Check(content.StartPins.Count == 0 && content.StartPinsConfigured, "unpinning all apps does not restore defaults");
+            var group = StartModel.NewFolder(content, "Работа");
+            StartModel.Record(content, "fake-calc"); StartModel.Record(content, "fake-calc");
+            Check(StartModel.AddToFolder(group, "fake-calc") && !StartModel.AddToFolder(group, "fake-calc"), "personal folder keeps a single copy of the item");
+            var roundtrip = Store.Parse(Store.ToJson(content));
+            Check(roundtrip.StartFolders.Single().Name == "Работа" && roundtrip.StartRecent.SequenceEqual(new[] { "fake-calc" }), "folders and history survive saving");
+            Check(StartModel.Category(new LaunchEntry("Telegram", "telegram")) == StartModel.Internet &&
+                StartModel.Category(new LaunchEntry("Visual Studio Code", "code")) == StartModel.Dev, "apps go into useful categories");
+            Check(new[] { "restart", "shutdown", "signout", "sleep", "hibernate" }.All(id => !StartActions.Invoke(id, false)) &&
+                !StartActions.Invoke("unknown", true), "power and session actions refuse to run without confirmation");
+            int mods, vk;
+            Check(Hotkey.TryParse(previous.LauncherHotkey, out mods, out vk) && vk == 0x20, "launcher shortcut is registered as a modified Space");
+            var big = new LauncherWindow(Enumerable.Range(0, 700).Select(i => new LaunchEntry("QA app " + i.ToString("000"), "qa-" + i)), path => {}, false);
+            big.Show();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            big.ShowAllForTest();
+            big.UpdateLayout();
+            timer.Stop();
+            int visible = big.RealizedRowsForTest();
+            Check(visible > 0 && visible < 80 && big.MatchCount == 700, "All apps virtualizes 700 entries, only " + visible + " rows built in " + timer.ElapsedMilliseconds + " ms");
+            Check(big.HasLastAppForTest(), "the last app can be reached via scroll");
+            big.SetQuery("QA app 699");
+            Check(big.MatchCount == 1, "search still covers all entries after virtual scrolling");
+            big.SetQuery("параметры Windows");
+            Check(big.MatchCount == 1, "Windows Settings is available through Russian search");
+            big.Close();
+            var startOptions = new Settings { StartMotion = false, StartShowRecent = false };
+            var startRoundtrip = Store.Parse(Store.ToJson(startOptions));
+            Check(!startRoundtrip.StartMotion && !startRoundtrip.StartShowRecent, "Start appearance options persist");
+            var imported = new Settings { StartPins = new List<string> { "my-app", "b" }, StartPinsConfigured = true };
+            Check(StartModel.ImportWindowsPins(imported, new[] { "a", "b" }) &&
+                imported.StartPins.SequenceEqual(new[] { "a", "b", "my-app" }), "first upgrade imports Windows pins and keeps personal additions");
+            imported.StartPins.Remove("a");
+            var savedImport = Store.Parse(Store.ToJson(imported));
+            Check(!StartModel.ImportWindowsPins(savedImport, new[] { "a", "b" }) && !savedImport.StartPins.Contains("a"),
+                "a later restart does not restore a pin the user removed");
+            var reorder = new Settings { StartPins = new List<string> { "a", "b", "c" }, StartPinsConfigured = true };
+            Check(StartModel.MovePin(reorder, "a", "c", true) && reorder.StartPins.SequenceEqual(new[] { "b", "c", "a" }) &&
+                StartModel.MovePin(reorder, "a", "b", false) && reorder.StartPins.SequenceEqual(new[] { "a", "b", "c" }) &&
+                !StartModel.MovePin(reorder, "external", "b", false), "drag reorder works in both directions and only for installed pins");
+            reorder.StartCustomApps.Add(@"C:\Tools\Portable.exe");
+            reorder.StartCustomApps.Add(@"\\other\ share\blocked.exe");
+            Check(Store.Parse(Store.ToJson(reorder)).StartCustomApps.SequenceEqual(new[] { @"C:\Tools\Portable.exe" }),
+                "custom application paths survive saving; remote paths are not added");
+            var exports = StartPinsWindows.Parse("{\"pinnedList\":[{\"desktopAppLink\":\"C:\\\\Shortcuts\\\\My app.lnk\"},{\"packagedAppId\":\"Store_test!App\"},{\"packagedAppId\":\"Store_test!App\"}]}");
+            Check(exports.SequenceEqual(new[] { @"C:\Shortcuts\My app.lnk", @"shell:AppsFolder\Store_test!App" }),
+                "Windows pin import preserves order and deduplicates");
+            var real = LaunchCatalog.Read();
+            var systemPins = StartPinsWindows.Read();
+            var matching = real.Count(a => systemPins.Contains(a.Target, StringComparer.OrdinalIgnoreCase));
+            Console.WriteLine("Windows exported pins: " + systemPins.Count + "; catalog matches: " + matching);
+            Check(systemPins.Count == 0 || matching > 0, "Windows pins resolve against the real apps catalog");
+            Check(real.Count > 0 && real.Select(i => i.Name.Trim()).Distinct(StringComparer.CurrentCultureIgnoreCase).Count() == real.Count,
+                "real Windows application catalog can be read without duplicates");
+            Console.WriteLine("Windows app entries: " + real.Count);
+        }
+        catch (Exception e) { Console.WriteLine("CRASH " + e); failures++; }
+        finally { if(w.IsVisible) w.Close(); app.Shutdown(); }
+        return failures == 0 ? 0 : 1;
+    }
+
+    static IEnumerable<DependencyObject> UiNodes(DependencyObject root)
+    {
+        if (root == null) yield break;
+        yield return root;
+        foreach (var obj in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+            foreach (var child in UiNodes(obj)) yield return child;
+    }
+
+
     static ItemSpec AppSpec(string p) { return new ItemSpec { Kind = ItemKind.App, Path = p }; }
 
     static void Tests()
@@ -64,7 +364,17 @@ static class SelfTest
             new ItemSpec { Kind = ItemKind.Folder, Name = "Work", Children = new List<ItemSpec> { AppSpec(notepad) } }, new ItemSpec { Kind = ItemKind.Clock } };
         s.Pos(@"\\.\DISPLAY2").Edge = Edge.Left;
         s.Pos(@"\\.\DISPLAY2").OffsetX = 40;
+        s.UiLanguage = "ru";
         var t = Store.Parse(Store.ToJson(s));
+        Check(t.UiLanguage == "ru" && Store.Parse("{\"UiLanguage\":\"invalid\"}").UiLanguage == "en", "language persists and invalid values fall back to English");
+        t.ApplyPreset(new Settings());
+        Check(t.UiLanguage == "ru", "look presets do not change language");
+        Loc.Activate(t.UiLanguage);
+        Check(Loc.T("General") == "Основные" && Loc.T("Menu not translated") == "Menu not translated" &&
+            ControlCenter.Modules.First(m => m.Id == "media").Name == "Сейчас играет", "Russian translations and safe fallback");
+        Loc.Activate("en");
+        Check(Loc.T("General") == "General" && ControlCenter.Modules.First(m => m.Id == "media").Name == "Now Playing", "switching back restores English");
+        t = Store.Parse(Store.ToJson(s));
         Check(t.IconSize == 61 && t.Theme == ThemeMode.Dark && t.Tint == "#FF375F" && t.Motion == MotionKind.Smooth && t.AutoHide, "settings round-trip: values");
         Check(t.Items.Count == 4 && t.Items[1].Width == 30 && !t.Items[1].Line && t.Items[2].Children.Count == 1 && t.Items[3].Kind == ItemKind.Clock, "settings round-trip: items, dividers, folders, widgets");
         Check(t.Pos(@"\\.\DISPLAY2").Edge == Edge.Left && t.Pos(@"\\.\DISPLAY2").OffsetX == 40 && t.Pos("").Edge == Edge.Bottom, "settings round-trip: per-display position");
@@ -99,11 +409,11 @@ static class SelfTest
 
         Store.Save(new Settings { Version = 2, Items = new List<ItemSpec> { AppSpec(explorer), AppSpec(Settings.RecycleBin) } });
         var upgraded = Store.Load();
-        Check(upgraded.Version == 3 && upgraded.Items.Count == 3 && upgraded.Items[1].Kind == ItemKind.ControlCenter && upgraded.Items[2].Path == Settings.RecycleBin,
+        Check(upgraded.Version == 4 && upgraded.Items.Select(i => i.Kind).SequenceEqual(new[] { ItemKind.Launcher, ItemKind.App, ItemKind.ControlCenter, ItemKind.App }) && upgraded.Items[1].Path == explorer && upgraded.Items[3].Path == Settings.RecycleBin,
             "upgrading from version 2 adds the Control Center icon once, before the Recycle Bin");
-        upgraded.Items.RemoveAt(1);
+        upgraded.Items.RemoveAll(i => i.Kind == ItemKind.ControlCenter || i.Kind == ItemKind.Launcher);
         Store.Save(upgraded);
-        Check(!Store.Load().Items.Any(i => i.Kind == ItemKind.ControlCenter), "a removed Control Center icon stays removed");
+        Check(!Store.Load().Items.Any(i => i.Kind == ItemKind.ControlCenter || i.Kind == ItemKind.Launcher), "removed built-in icons stay removed");
         Check(Settings.DefaultItems().Count(i => i.Kind == ItemKind.ControlCenter) == 1, "new docks come with the Control Center icon");
 
         int rows;
@@ -407,11 +717,13 @@ static class SelfTest
     }
 
     // ---------- offscreen rendering for visual checks ----------
-    public static int Render(string dir)
+    public static int Render(string dir, string language = null)
     {
         Directory.CreateDirectory(dir);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         App.S = Store.Load();
+        if (language != null) App.S.UiLanguage = Loc.Normalize(language);
+        Loc.Activate(App.S.UiLanguage);
         Glass.Disabled = true;
         Theme.Install(app);
         foreach (var light in new[] { true, false })
@@ -431,7 +743,7 @@ static class SelfTest
             var w = new SettingsWindow();
             var root = (FrameworkElement)w.Content;
             w.Content = null;
-            foreach (var page in new[] { "General", "Layout", "Items", "Appearance", "Animations", "Behavior", "Control Center", "Displays", "Presets" })
+            foreach (var page in new[] { "General", "Layout", "Items", "Appearance", "Animations", "Behavior", "Control Center", "Displays", "Presets", "Start menu" })
             {
                 w.ShowPage(page);
                 var host = new Grid { Background = new ImageBrush(DockPreview.Wall(light, false)) { Stretch = Stretch.UniformToFill } };

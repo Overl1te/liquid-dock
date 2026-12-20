@@ -16,7 +16,7 @@ public enum ThemeMode { Auto, Light, Dark }
 public enum MotionKind { Smooth, Spring }
 public enum HideStyle { Slide, Fade, SlideFade }
 public enum MaximizedMode { Overlap, Hide, Reserve }
-public enum ItemKind { App, Divider, Folder, Clock, Battery, Media, AutoSep, ControlCenter }
+public enum ItemKind { App, Divider, Folder, Clock, Battery, Media, AutoSep, ControlCenter, Launcher }
 
 [AttributeUsage(AttributeTargets.Field)] public class NotInPresetAttribute : Attribute { }
 
@@ -39,6 +39,18 @@ public class DisplayPos
 public class Settings
 {
     // General
+    [NotInPreset] public string LauncherHotkey = "Ctrl+Alt+Space";
+    [NotInPreset] public bool StartMotion = true, StartShowRecent = true;
+    [NotInPreset] public bool StartOnWinTap;
+    [NotInPreset] public bool StartShowPinned = true, StartShowCategories = true, StartCategoryMotion = true, StartCloseMotion = true;
+    [NotInPreset] public bool StartCloseOutside = true, StartSearchSettings = true, StartSearchDocuments = true;
+    [NotInPreset] public double StartWidth = 860, StartHeight = 770, StartOpacity = 90, StartDockGap = 4, StartCategoryGap = 16;
+    [NotInPreset] public bool StartPinsConfigured, StartWindowsPinsImported;
+    [NotInPreset] public List<string> StartPins = new List<string>();
+    [NotInPreset] public List<string> StartCustomApps = new List<string>();
+    [NotInPreset] public List<string> StartRecent = new List<string>();
+    [NotInPreset] public List<StartFolder> StartFolders = new List<StartFolder>();
+    [NotInPreset] public string UiLanguage = "en";
     [NotInPreset] public bool TrayIcon = true;
     [NotInPreset] public string ToggleHotkey = "Ctrl+Alt+D", SettingsHotkey = "Ctrl+Alt+S";
     public bool Labels = true;
@@ -67,7 +79,7 @@ public class Settings
     // Control Center: the controls shown, in order, and the panel's look
     [NotInPreset] public List<string> CcControls = ControlCenter.DefaultControls();
     public double CcOpacity = 40, CcRadius = 30, CcScale = 100;
-    [NotInPreset] public int Version = 3;
+    [NotInPreset] public int Version = 4;
 
     public static readonly Dictionary<string, double[]> Ranges = new Dictionary<string, double[]>
     {
@@ -79,6 +91,9 @@ public class Settings
         { "Magnification", new double[] { 100, 260 } }, { "WaveWidth", new double[] { 1, 6 } }, { "Speed", new double[] { 25, 300 } },
         { "Springiness", new double[] { 0, 100 } }, { "Lift", new double[] { 0, 24 } },
         { "RevealDelay", new double[] { 0, 1500 } }, { "HideDelay", new double[] { 0, 3000 } },
+        { "StartWidth", new double[] { 580, 1180 } }, { "StartHeight", new double[] { 450, 980 } },
+        { "StartOpacity", new double[] { 70, 100 } }, { "StartDockGap", new double[] { 0, 40 } },
+        { "StartCategoryGap", new double[] { 6, 40 } },
         { "CcOpacity", new double[] { 0, 100 } }, { "CcRadius", new double[] { 12, 40 } }, { "CcScale", new double[] { 80, 130 } },
     };
 
@@ -108,13 +123,15 @@ public class Settings
     // Everything loaded from disk or imported passes through here: clamp, fill gaps, drop junk.
     public void Normalize()
     {
+        UiLanguage = Loc.Normalize(UiLanguage);
+        StartModel.Normalize(this);
         foreach (var kv in Ranges) Set(kv.Key, double.IsNaN(Get(kv.Key)) ? new Settings().Get(kv.Key) : Get(kv.Key));
         if (!Enum.IsDefined(typeof(ThemeMode), Theme)) Theme = ThemeMode.Auto;
         if (!Enum.IsDefined(typeof(MotionKind), Motion)) Motion = MotionKind.Spring;
         if (!Enum.IsDefined(typeof(HideStyle), HideStyle)) HideStyle = HideStyle.Slide;
         if (!Enum.IsDefined(typeof(MaximizedMode), Maximized)) Maximized = MaximizedMode.Overlap;
         if (Tint == null || (Tint != "" && ParseColor(Tint) == null)) Tint = "";
-        ToggleHotkey = ToggleHotkey ?? ""; SettingsHotkey = SettingsHotkey ?? ""; Monitor = Monitor ?? "";
+        LauncherHotkey = LauncherHotkey ?? ""; ToggleHotkey = ToggleHotkey ?? ""; SettingsHotkey = SettingsHotkey ?? ""; Monitor = Monitor ?? "";
         if (Displays == null) Displays = new Dictionary<string, DisplayPos>();
         foreach (var k in Displays.Keys.ToList())
         {
@@ -138,7 +155,9 @@ public class Settings
             int at = Items.Count > 0 && Items[Items.Count - 1].Path == RecycleBin ? Items.Count - 1 : Items.Count;
             Items.Insert(at, new ItemSpec { Kind = ItemKind.ControlCenter });
         }
-        Version = 3;
+        if (Version < 4 && !Items.Any(i => i.Kind == ItemKind.Launcher))
+            Items.Insert(0, new ItemSpec { Kind = ItemKind.Launcher });
+        Version = 4;
     }
 
     static List<ItemSpec> CleanItems(List<ItemSpec> list, bool topLevel)
@@ -176,6 +195,7 @@ public class Settings
             @"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
             @"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App" };
         var r = apps.Where(Shell.Exists).Select(p => new ItemSpec { Kind = ItemKind.App, Path = p }).ToList();
+        r.Insert(0, new ItemSpec { Kind = ItemKind.Launcher });
         r.Add(new ItemSpec { Kind = ItemKind.Divider });
         r.Add(new ItemSpec { Kind = ItemKind.ControlCenter });
         if (Shell.Exists(RecycleBin)) r.Add(new ItemSpec { Kind = ItemKind.App, Path = RecycleBin });
@@ -267,7 +287,7 @@ static class Store
     static string PresetFile(string name)
     {
         var clean = new string(name.Trim().Where(c => !Path.GetInvalidFileNameChars().Contains(c)).ToArray());
-        if (clean.Length == 0) throw new ArgumentException("Give the preset a name.");
+        if (clean.Length == 0) throw new ArgumentException(Loc.T("Give the preset a name."));
         return Path.Combine(PresetDir, clean + ".json");
     }
 
@@ -284,7 +304,7 @@ static class Store
     public static void RenamePreset(string from, string to)
     {
         string a = PresetFile(from), b = PresetFile(to);
-        if (File.Exists(b)) throw new IOException("A preset called \"" + to + "\" already exists.");
+        if (File.Exists(b)) throw new IOException(Loc.F("A preset called “{0}” already exists.", to));
         File.Move(a, b);
     }
 

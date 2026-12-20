@@ -28,19 +28,26 @@ static class Program
     static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "--selftest") return SelfTest.Run();
+        if (args.Length > 0 && args[0] == "--qa-language") return SelfTest.LanguageUi();
+        if (args.Length > 0 && args[0] == "--qa-launcher") return SelfTest.LauncherUi();
+        if (args.Length > 0 && args[0] == "--qa-end-task") return SelfTest.EndTaskUi();
+        if (args.Length > 0 && args[0] == "--qa-end-task-window") return SelfTest.EndTaskWindow();
         if (args.Length > 0 && args[0] == "--livetest") return SelfTest.Live();
-        if (args.Length > 1 && args[0] == "--render") return SelfTest.Render(args[1]);
+        if (args.Length > 1 && args[0] == "--render") return SelfTest.Render(args[1], args.Length > 2 ? args[2] : null);
         bool first;
         var mutex = new Mutex(true, @"Local\LiquidDock", out first);
         var open = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LiquidDock.Open");
         var quit = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LiquidDock.Quit");
-        bool quitArg = args.Contains("--quit");
-        if (!first) { (quitArg ? quit : open).Set(); return 0; } // a second launch brings up Settings (or quits) the running dock
+        var showStart = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LiquidDock.ShowStart");
+        bool quitArg = args.Contains("--quit"), startArg = args.Contains("--show-start");
+        if (!first) { (quitArg ? quit : startArg ? showStart : open).Set(); return 0; } // a second launch brings up Settings (or quits) the running dock
         if (quitArg) return 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher)); // awaits started during startup resume on the UI thread
         App.Start(app, open);
         ThreadPool.RegisterWaitForSingleObject(quit, delegate { app.Dispatcher.BeginInvoke(new Action(App.Quit)); }, null, -1, true);
+        ThreadPool.RegisterWaitForSingleObject(showStart, delegate { app.Dispatcher.BeginInvoke(new Action(App.ShowLauncher)); }, null, -1, false);
+        if (startArg) app.Dispatcher.BeginInvoke(new Action(App.ShowLauncher));
         app.Run();
         GC.KeepAlive(mutex);
         return 0;
@@ -52,26 +59,33 @@ static class App
     public static Settings S = new Settings();
     public static Dock Dock;
     public static SettingsWindow SettingsWin;
+    static LauncherWindow launcher;
+    static WinStartKey winStart;
+    public static bool WinStartActive { get { return winStart != null && winStart.Active; } }
     public static event Action SettingsChanged = delegate { };
     static Tray tray;
     static DispatcherTimer saveTimer;
     static bool dirty, saveErrorShown;
+    public static bool IsQuitting { get; private set; }
 
     public static void Start(Application app, EventWaitHandle open)
     {
         app.DispatcherUnhandledException += (s, e) => { Store.Log(e.Exception.ToString()); e.Handled = true; }; // a dock should survive a bad icon or a vanished window
         AppDomain.CurrentDomain.UnhandledException += (s, e) => { Store.Log("fatal: " + e.ExceptionObject); try { Taskbar.Restore(); } catch { } };
         S = Store.Load();
+        Loc.Activate(S.UiLanguage);
         Theme.Install(app);
         saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         saveTimer.Tick += delegate { Save(); };
         Dock = new Dock();
         Dock.Show();
+        RefreshWinStart();
         tray = new Tray();
         tray.Update();
+        StartAssets.Prefetch();
         Sys.Start(); // the Control Center then opens with Wi-Fi, Bluetooth and brightness already known
         ThreadPool.RegisterWaitForSingleObject(open, delegate { app.Dispatcher.BeginInvoke(new Action(() => { Dock.SetHidden(false); OpenSettings(null); })); }, null, -1, false);
-        app.Exit += delegate { Save(); Dock.Shutdown(); tray.Dispose(); };
+        app.Exit += delegate { if (winStart != null) winStart.Dispose(); Save(); Dock.Shutdown(); tray.Dispose(); };
         app.SessionEnding += delegate { Save(); Dock.Shutdown(); }; // release the reserved screen strip on sign-out too
     }
 
@@ -79,7 +93,7 @@ static class App
     public static void Changed()
     {
         Theme.Apply();
-        if (Dock != null) Dock.ApplySettings();
+        if (Dock != null) { Dock.ApplySettings(); RefreshWinStart(); }
         SettingsChanged();
         if (tray != null) tray.Update();
         dirty = true;
@@ -95,7 +109,7 @@ static class App
         catch (Exception e)
         {
             Store.Log("save failed: " + e.Message);
-            if (!saveErrorShown) { saveErrorShown = true; MessageBox.Show("Liquid Dock couldn't save your settings.\n\n" + e.Message, "Liquid Dock", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            if (!saveErrorShown) { saveErrorShown = true; MessageBox.Show(Loc.T("Liquid Dock couldn't save your settings.") + "\n\n" + e.Message, "Liquid Dock", MessageBoxButton.OK, MessageBoxImage.Warning); }
         }
     }
 
@@ -112,7 +126,55 @@ static class App
         if (page != null) SettingsWin.ShowPage(page);
     }
 
-    public static void Quit() { Application.Current.Shutdown(); }
+    static void RefreshWinStart()
+    {
+        if (winStart != null && !S.StartOnWinTap) { winStart.Dispose(); winStart = null; }
+        if (winStart == null && S.StartOnWinTap)
+        {
+            winStart = new WinStartKey(Application.Current.Dispatcher, ToggleLauncher);
+            if (!winStart.Active) Store.Log("Win-tap replacement unavailable; Windows keeps its usual Start shortcut.");
+        }
+    }
+
+    public static void ToggleLauncher()
+    {
+        if (launcher != null) { launcher.Close(); return; }
+        ShowLauncher();
+    }
+
+    public static void ShowLauncher()
+    {
+        if (launcher != null) { launcher.Activate(); return; }
+        StartAssets.Prefetch();
+        launcher = new LauncherWindow(StartAssets.Apps, Shell.Launch, true, Dock == null ? null : Dock.StartAnchor());
+        launcher.Closed += delegate { launcher = null; };
+        launcher.Show();
+        launcher.Activate();
+    }
+
+    public static void SetLanguage(string value)
+    {
+        value = Loc.Normalize(value);
+        if (S.UiLanguage == value) return;
+        S.UiLanguage = value;
+        Loc.Activate(value);
+        if (launcher != null) launcher.Close();
+        if (Dock != null) Dock.RefreshLanguage();
+        Changed();
+        Save();
+        // Rebuild the settings tree after the active radio button event finishes.
+        Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (SettingsWin == null) return;
+            var previous = SettingsWin;
+            double x = previous.Left, y = previous.Top;
+            previous.Close();
+            OpenSettings("General");
+            if (!double.IsNaN(x) && !double.IsNaN(y)) { SettingsWin.Left = x; SettingsWin.Top = y; }
+        }));
+    }
+
+    public static void Quit() { IsQuitting = true; Application.Current.Shutdown(); }
 
     // The dock and tray never take focus, so their menus never see clicks in other apps, Escape or app switches.
     // Taking focus breaks the menu, so instead watch global state while it is open.
@@ -248,10 +310,10 @@ class Tray : IDisposable
     {
         var m = new ContextMenu { Placement = PlacementMode.MousePoint };
         Action<string, Action> add = (h, a) => { var mi = new MenuItem { Header = h }; mi.Click += delegate { a(); }; m.Items.Add(mi); };
-        add("Liquid Dock Settings…", () => App.OpenSettings(null));
-        add(App.Dock.UserHidden ? "Show Dock" : "Hide Dock", App.Dock.ToggleHidden);
+        add(Loc.T("Liquid Dock Settings…"), () => App.OpenSettings(null));
+        add(App.Dock.UserHidden ? Loc.T("Show Dock") : Loc.T("Hide Dock"), App.Dock.ToggleHidden);
         m.Items.Add(new Separator());
-        add("Quit Liquid Dock", App.Quit);
+        add(Loc.T("Quit Liquid Dock"), App.Quit);
         App.Popup(m);
     }
 

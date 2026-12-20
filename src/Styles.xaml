@@ -45,6 +45,7 @@
         <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="6,5,10,5">
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <ContentPresenter ContentSource="Icon" VerticalAlignment="Center" HorizontalAlignment="Center"/>
             <TextBlock x:Name="Chk" Text="&#x2713;" Visibility="Hidden" VerticalAlignment="Center" HorizontalAlignment="Center"/>
             <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
             <TextBlock x:Name="Arr" Grid.Column="2" Text="&#x203A;" FontSize="16" Margin="18,-3,0,0" Visibility="Collapsed" VerticalAlignment="Center"/>
@@ -200,6 +201,18 @@
       </ControlTemplate></Setter.Value></Setter>
   </Style>
 
+  <Style x:Key="StartSearch" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="TextBox">
+        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="9">
+          <ScrollViewer x:Name="PART_ContentHost" Margin="39,0,10,0" VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
   <Style TargetType="PasswordBox">
     <Setter Property="Foreground" Value="{DynamicResource Text}"/>
     <Setter Property="Background" Value="{DynamicResource Field}"/>
@@ -406,5 +419,20 @@
           </Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="StartCategory" TargetType="Button" BasedOn="{StaticResource Bare}">
+    <Setter Property="Padding" Value="8"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="Button">
+        <Border x:Name="TileGlass" Background="{DynamicResource CcTile}" BorderBrush="{DynamicResource CcRim}" BorderThickness="1" CornerRadius="14" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TileGlass" Property="Background" Value="{DynamicResource CcTileHover}"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TileGlass" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="TileGlass" Property="Opacity" Value="0.68"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
   </Style>
 </ResourceDictionary>

@@ -343,11 +343,11 @@ static class PanelContent
     public static FrameworkElement Stack(ItemSpec folder, Action close)
     {
         var outer = new StackPanel { MinWidth = 220 };
-        outer.Children.Add(Heading(string.IsNullOrWhiteSpace(folder.Name) ? "Folder" : folder.Name));
+        outer.Children.Add(Heading(string.IsNullOrWhiteSpace(folder.Name) ? Loc.T("Folder") : folder.Name));
         var kids = folder.Children ?? new List<ItemSpec>();
         if (kids.Count == 0)
         {
-            var hint = Line("This folder is empty. Drag apps onto it in the dock, or add them in Settings → Items.", 12.5);
+            var hint = Line(Loc.T("This folder is empty. Drag apps onto it in the dock, or add them in Settings → Items."), 12.5);
             hint.TextWrapping = TextWrapping.Wrap; hint.MaxWidth = 240;
             outer.Children.Add(hint);
             return outer;
@@ -366,11 +366,11 @@ static class PanelContent
             b.Click += delegate
             {
                 try { Shell.Launch(sp.Path); }
-                catch (Exception e) { MessageBox.Show("Couldn't open " + name + ".\n\n" + e.Message, "Liquid Dock"); }
+                catch (Exception e) { MessageBox.Show(Loc.T("Couldn't open ") + name + ".\n\n" + e.Message, "Liquid Dock"); }
                 close();
             };
             var menu = new ContextMenu();
-            var rm = new MenuItem { Header = "Remove from Folder" };
+            var rm = new MenuItem { Header = Loc.T("Remove from Folder") };
             rm.Click += delegate { folder.Children.Remove(sp); App.Changed(); close(); };
             menu.Items.Add(rm);
             b.ContextMenu = menu;
@@ -409,7 +409,7 @@ static class PanelContent
         var date = Line("", 13); date.HorizontalAlignment = HorizontalAlignment.Center;
         var root = new StackPanel { MinWidth = 220 };
         root.Children.Add(face); root.Children.Add(time); root.Children.Add(date);
-        return Live(root, () => { var n = DateTime.Now; time.Text = n.ToString("T"); date.Text = n.ToString("D"); face.InvalidateVisual(); }, TimeSpan.FromSeconds(1));
+        return Live(root, () => { var n = DateTime.Now; time.Text = n.ToString("T", Loc.Culture); date.Text = n.ToString("D", Loc.Culture); face.InvalidateVisual(); }, TimeSpan.FromSeconds(1));
     }
 
     public static FrameworkElement Battery()
@@ -419,13 +419,13 @@ static class PanelContent
         var big = new TextBlock { FontSize = 30, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 2) };
         var status = Line("", 13); status.HorizontalAlignment = HorizontalAlignment.Center;
         var root = new StackPanel { MinWidth = 220 };
-        root.Children.Add(Heading("Battery")); root.Children.Add(ring); root.Children.Add(big); root.Children.Add(status);
+        root.Children.Add(Heading(Loc.T("Battery"))); root.Children.Add(ring); root.Children.Add(big); root.Children.Add(status);
         return Live(root, () =>
         {
             ring.InvalidateVisual();
-            big.Text = Widgets.HasBattery ? Widgets.Battery + "%" : "AC power";
-            status.Text = !Widgets.HasBattery ? "This PC has no battery." : Widgets.Charging ? "Charging" :
-                Widgets.MinutesLeft > 0 ? Widgets.MinutesLeft / 60 + " h " + Widgets.MinutesLeft % 60 + " min remaining" : "On battery";
+            big.Text = Widgets.HasBattery ? Widgets.Battery + "%" : Loc.T("AC power");
+            status.Text = !Widgets.HasBattery ? Loc.T("This PC has no battery.") : Widgets.Charging ? Loc.T("Charging") :
+                Widgets.MinutesLeft > 0 ? Widgets.MinutesLeft / 60 + Loc.T(" h ") + Widgets.MinutesLeft % 60 + Loc.T(" min remaining") : Loc.T("On battery");
         }, TimeSpan.FromSeconds(15));
     }
 
@@ -444,11 +444,11 @@ static class PanelContent
         var title = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 240, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 2) };
         var artist = Line("", 13); artist.HorizontalAlignment = HorizontalAlignment.Center;
         var source = Line("", 11.5, "Text3"); source.HorizontalAlignment = HorizontalAlignment.Center;
-        var play = Glyph("", 22, Widgets.PlayPause, "Play / Pause");
+        var play = Glyph("", 22, Widgets.PlayPause, Loc.T("Play / Pause"));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
-        buttons.Children.Add(Glyph("", 18, Widgets.Previous, "Previous"));
+        buttons.Children.Add(Glyph("", 18, Widgets.Previous, Loc.T("Previous")));
         buttons.Children.Add(play);
-        buttons.Children.Add(Glyph("", 18, Widgets.Next, "Next"));
+        buttons.Children.Add(Glyph("", 18, Widgets.Next, Loc.T("Next")));
         var root = new StackPanel { Width = 240 };
         root.Children.Add(art); root.Children.Add(title); root.Children.Add(artist); root.Children.Add(source); root.Children.Add(buttons);
         var tile = new TileView(ItemKind.Media, 168);
@@ -456,8 +456,8 @@ static class PanelContent
         {
             if (Widgets.Art != null) { art.Background = new ImageBrush(Widgets.Art) { Stretch = Stretch.UniformToFill }; art.Child = null; }
             else { art.Background = null; art.Child = tile; tile.InvalidateVisual(); }
-            title.Text = Widgets.HasMedia ? Widgets.Title : "Nothing playing";
-            artist.Text = Widgets.HasMedia ? Widgets.Artist ?? "" : "Play something in any app that supports media controls.";
+            title.Text = Widgets.HasMedia ? Widgets.Title : Loc.T("Nothing playing");
+            artist.Text = Widgets.HasMedia ? Widgets.Artist ?? "" : Loc.T("Play something in any app that supports media controls.");
             artist.TextWrapping = Widgets.HasMedia ? TextWrapping.NoWrap : TextWrapping.Wrap;
             artist.TextAlignment = TextAlignment.Center;
             source.Text = Widgets.HasMedia && Widgets.Source != null ? Widgets.Source.Split('!')[0].Split('_')[0] : "";
