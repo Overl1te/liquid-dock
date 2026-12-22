@@ -39,16 +39,35 @@ static class Program
         var open = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LiquidDock.Open");
         var quit = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LiquidDock.Quit");
         var showStart = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LiquidDock.ShowStart");
-        bool quitArg = args.Contains("--quit"), startArg = args.Contains("--show-start");
-        if (!first) { (quitArg ? quit : startArg ? showStart : open).Set(); return 0; } // a second launch brings up Settings (or quits) the running dock
+        bool quitArg = args.Contains("--quit"), startArg = args.Contains("--show-start"), startupArg = args.Contains("--startup");
+        if (!first)
+        {
+            // A duplicate login launch is quiet; manual second launch still opens Settings.
+            if (quitArg) quit.Set(); else if (startArg) showStart.Set(); else if (!startupArg) open.Set();
+            return 0;
+        }
         if (quitArg) return 0;
+#if EXPERIMENTAL_MANAGED_TRAY
+        if (args.Length != 1 || args[0] != ManagedTray.Flag || !ManagedTray.Confirm()) return 2;
+        Store.Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiquidDockExperimental");
+#endif
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher)); // awaits started during startup resume on the UI thread
+#if MANAGED_TRAY
+        // No prompt or alternate profile on production launch. The existing native
+        // overflow remains available if Explorer is not ready or tray init fails.
+        try
+        {
+#endif
         App.Start(app, open);
         ThreadPool.RegisterWaitForSingleObject(quit, delegate { app.Dispatcher.BeginInvoke(new Action(App.Quit)); }, null, -1, true);
         ThreadPool.RegisterWaitForSingleObject(showStart, delegate { app.Dispatcher.BeginInvoke(new Action(App.ShowLauncher)); }, null, -1, false);
         if (startArg) app.Dispatcher.BeginInvoke(new Action(App.ShowLauncher));
         app.Run();
+#if MANAGED_TRAY
+        }
+        finally { ManagedTray.Stop(); Taskbar.Restore(); }
+#endif
         GC.KeepAlive(mutex);
         return 0;
     }
@@ -62,6 +81,7 @@ static class App
     static LauncherWindow launcher;
     static WinStartKey winStart;
     public static bool WinStartActive { get { return winStart != null && winStart.Active; } }
+    public static bool LauncherOpen { get { return launcher != null; } }
     public static event Action SettingsChanged = delegate { };
     static Tray tray;
     static DispatcherTimer saveTimer;
@@ -71,21 +91,43 @@ static class App
     public static void Start(Application app, EventWaitHandle open)
     {
         app.DispatcherUnhandledException += (s, e) => { Store.Log(e.Exception.ToString()); e.Handled = true; }; // a dock should survive a bad icon or a vanished window
-        AppDomain.CurrentDomain.UnhandledException += (s, e) => { Store.Log("fatal: " + e.ExceptionObject); try { Taskbar.Restore(); } catch { } };
+        AppDomain.CurrentDomain.UnhandledException += (s, e) => {
+            Store.Log("fatal: " + e.ExceptionObject);
+#if MANAGED_TRAY
+            try { ManagedTray.Stop(); } catch { }
+#endif
+            try { Taskbar.Restore(); } catch { }
+        };
         S = Store.Load();
         Loc.Activate(S.UiLanguage);
         Theme.Install(app);
         saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         saveTimer.Tick += delegate { Save(); };
+#if MANAGED_TRAY
+        // Start before hiding Explorer's taskbar so tray registration can seed existing icons.
+        // Startup can race Explorer; retry once after the dock is rendered when it was not ready.
+        ManagedTray.TryStart();
+#endif
         Dock = new Dock();
         Dock.Show();
         RefreshWinStart();
-        tray = new Tray();
-        tray.Update();
-        StartAssets.Prefetch();
-        Sys.Start(); // the Control Center then opens with Wi-Fi, Bluetooth and brightness already known
+        // Render the dock before nonessential shell catalog and radio initialization.
+        app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            if (IsQuitting) return;
+#if MANAGED_TRAY
+            ManagedTray.RetryIfExplorerWasNotReady();
+#endif
+            tray = new Tray();
+            tray.Update();
+            StartAssets.Prefetch();
+            Sys.Start();
+        }));
+#if !EXPERIMENTAL_MANAGED_TRAY
+        ThreadPool.QueueUserWorkItem(delegate { Startup.MigrateLegacy(); });
+#endif
         ThreadPool.RegisterWaitForSingleObject(open, delegate { app.Dispatcher.BeginInvoke(new Action(() => { Dock.SetHidden(false); OpenSettings(null); })); }, null, -1, false);
-        app.Exit += delegate { if (winStart != null) winStart.Dispose(); Save(); Dock.Shutdown(); tray.Dispose(); };
+        app.Exit += delegate { if (winStart != null) winStart.Dispose(); Save(); Dock.Shutdown(); if (tray != null) tray.Dispose(); };
         app.SessionEnding += delegate { Save(); Dock.Shutdown(); }; // release the reserved screen strip on sign-out too
     }
 

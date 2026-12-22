@@ -16,7 +16,7 @@ public enum ThemeMode { Auto, Light, Dark }
 public enum MotionKind { Smooth, Spring }
 public enum HideStyle { Slide, Fade, SlideFade }
 public enum MaximizedMode { Overlap, Hide, Reserve }
-public enum ItemKind { App, Divider, Folder, Clock, Battery, Media, AutoSep, ControlCenter, Launcher }
+public enum ItemKind { App, Divider, Folder, Clock, Battery, Media, AutoSep, ControlCenter, Launcher, SystemTray, Notifications }
 
 [AttributeUsage(AttributeTargets.Field)] public class NotInPresetAttribute : Attribute { }
 
@@ -79,7 +79,12 @@ public class Settings
     // Control Center: the controls shown, in order, and the panel's look
     [NotInPreset] public List<string> CcControls = ControlCenter.DefaultControls();
     public double CcOpacity = 40, CcRadius = 30, CcScale = 100;
-    [NotInPreset] public int Version = 4;
+#if MANAGED_TRAY
+    public bool TrayInheritLayout = true, TrayInheritGlass = true;
+    public double TrayPanelIconSize = 24, TrayPanelColumns = 5, TrayPanelSpacing = 10, TrayPanelPadding = 8;
+    public double TrayPanelScale = 100, TrayPanelOpacity = 40, TrayPanelRadius = 26, TrayPanelBlur = 100;
+#endif
+    [NotInPreset] public int Version = 5;
 
     public static readonly Dictionary<string, double[]> Ranges = new Dictionary<string, double[]>
     {
@@ -95,6 +100,12 @@ public class Settings
         { "StartOpacity", new double[] { 70, 100 } }, { "StartDockGap", new double[] { 0, 40 } },
         { "StartCategoryGap", new double[] { 6, 40 } },
         { "CcOpacity", new double[] { 0, 100 } }, { "CcRadius", new double[] { 12, 40 } }, { "CcScale", new double[] { 80, 130 } },
+#if MANAGED_TRAY
+        { "TrayPanelIconSize", new double[] { 16, 52 } }, { "TrayPanelColumns", new double[] { 3, 7 } },
+        { "TrayPanelSpacing", new double[] { 2, 24 } }, { "TrayPanelPadding", new double[] { 2, 24 } },
+        { "TrayPanelScale", new double[] { 60, 150 } }, { "TrayPanelOpacity", new double[] { 0, 100 } },
+        { "TrayPanelRadius", new double[] { 0, 64 } }, { "TrayPanelBlur", new double[] { 0, 100 } },
+#endif
     };
 
     public double Get(string field) { return (double)typeof(Settings).GetField(field).GetValue(this); }
@@ -143,6 +154,9 @@ public class Settings
         }
         Items = CleanItems(Items, true);
         CcControls = CcControls == null ? ControlCenter.DefaultControls() : CcControls.Where(ControlCenter.Known).Distinct().ToList();
+#if MANAGED_TRAY
+        TrayPanelColumns = Math.Round(TrayPanelColumns);
+#endif
     }
 
     public const string RecycleBin = "::{645FF040-5081-101B-9F08-00AA002F954E}";
@@ -157,7 +171,16 @@ public class Settings
         }
         if (Version < 4 && !Items.Any(i => i.Kind == ItemKind.Launcher))
             Items.Insert(0, new ItemSpec { Kind = ItemKind.Launcher });
-        Version = 4;
+        if (Version < 5) AddShellPanelItems(Items);
+        Version = 5;
+    }
+
+    // Native system panels, added just once when upgrading; explicit removal remains respected.
+    static void AddShellPanelItems(List<ItemSpec> items)
+    {
+        int at = items.Count > 0 && items[items.Count - 1].Path == RecycleBin ? items.Count - 1 : items.Count;
+        foreach (var kind in new[] { ItemKind.SystemTray, ItemKind.Notifications })
+            if (!items.Any(i => i.Kind == kind)) items.Insert(at++, new ItemSpec { Kind = kind });
     }
 
     static List<ItemSpec> CleanItems(List<ItemSpec> list, bool topLevel)
@@ -198,6 +221,7 @@ public class Settings
         r.Insert(0, new ItemSpec { Kind = ItemKind.Launcher });
         r.Add(new ItemSpec { Kind = ItemKind.Divider });
         r.Add(new ItemSpec { Kind = ItemKind.ControlCenter });
+        AddShellPanelItems(r);
         if (Shell.Exists(RecycleBin)) r.Add(new ItemSpec { Kind = ItemKind.App, Path = RecycleBin });
         return r;
     }
@@ -327,20 +351,152 @@ static class Store
     }
 }
 
+// Use Windows' current-user logon Task Scheduler instead of Explorer's deferred Run queue.
+// Keep Run as a compatibility fallback; never replace Explorer or request elevated startup.
 static class Startup
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "LiquidDock";
+    const string ApprovalKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    static readonly object Gate = new object();
+    static string Exe { get { return Process.GetCurrentProcess().MainModule.FileName; } }
+    static string LegacyCommand { get { return "\"" + Exe + "\" --startup"; } }
+
+    static string LegacyValue()
+    {
+        using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+            return k == null ? null : k.GetValue(Name) as string;
+    }
+    static bool LegacyApproved()
+    {
+        // Don't automatically migrate a startup entry disabled by the user in Windows Settings.
+        using (var k = Registry.CurrentUser.OpenSubKey(ApprovalKey))
+        {
+            var data = k == null ? null : k.GetValue(Name) as byte[];
+            return data == null || data.Length == 0 || data[0] == 2 || data[0] == 6;
+        }
+    }
+    static string TaskName
+    {
+        get { return Name + "-" + System.Security.Principal.WindowsIdentity.GetCurrent().User.Value; }
+    }
+    static dynamic Folder()
+    {
+        dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+        service.Connect();
+        return service.GetFolder("\\");
+    }
+    static bool Missing(System.Runtime.InteropServices.COMException e)
+    {
+        return e.ErrorCode == unchecked((int)0x80070002) || e.ErrorCode == unchecked((int)0x8004130F);
+    }
+    static bool ScheduledEnabled()
+    {
+        dynamic folder = Folder();
+        try { return (bool)folder.GetTask(TaskName).Enabled; }
+        catch (System.Runtime.InteropServices.COMException e) { if (Missing(e)) return false; throw; }
+    }
+
+    static void RegisterTask()
+    {
+        dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+        service.Connect();
+        dynamic folder = service.GetFolder("\\");
+        dynamic definition = service.NewTask(0);
+        string user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+        definition.RegistrationInfo.Description = "Start Liquid Dock at this user's Windows sign-in.";
+        definition.Principal.UserId = user;
+        definition.Principal.LogonType = 3; // Interactive token: no password, no noninteractive session.
+        definition.Principal.RunLevel = 0; // Least privilege.
+        definition.Settings.Enabled = true;
+        definition.Settings.MultipleInstances = 2; // Ignore duplicate instances.
+        definition.Settings.RunOnlyIfIdle = false;
+        definition.Settings.RunOnlyIfNetworkAvailable = false;
+        definition.Settings.DisallowStartIfOnBatteries = false;
+        definition.Settings.StopIfGoingOnBatteries = false;
+        definition.Settings.ExecutionTimeLimit = "PT0S";
+        dynamic trigger = definition.Triggers.Create(9); // At logon.
+        trigger.UserId = user;
+        trigger.Enabled = true;
+        trigger.Delay = "PT0S";
+        dynamic action = definition.Actions.Create(0); // Execute.
+        action.Path = Exe;
+        action.Arguments = "--startup";
+        action.WorkingDirectory = Path.GetDirectoryName(Exe);
+        dynamic registered = folder.RegisterTaskDefinition(TaskName, definition, 6, user, null, 3, null);
+        if (!(bool)registered.Enabled) throw new InvalidOperationException("Liquid Dock login task is disabled.");
+    }
+
+    static void RemoveTask()
+    {
+        dynamic folder = Folder();
+        try { folder.DeleteTask(TaskName, 0); }
+        catch (System.Runtime.InteropServices.COMException e) { if (!Missing(e)) throw; }
+    }
+    static void SetLegacy(bool enable)
+    {
+        using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+        {
+            if (enable) k.SetValue(Name, LegacyCommand);
+            else k.DeleteValue(Name, false);
+        }
+    }
+    static void Enable()
+    {
+        // Retain a quiet, functioning fallback until faster registration succeeds.
+        SetLegacy(true);
+        try { RegisterTask(); }
+        catch (Exception e) { Store.Log("startup: scheduled task unavailable, using Run entry: " + e.Message); return; }
+        SetLegacy(false);
+    }
 
     public static bool Enabled
     {
-        get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(Name) != null; }
+        get
+        {
+#if EXPERIMENTAL_MANAGED_TRAY
+            return false;
+#else
+            lock (Gate)
+            {
+                try { if (ScheduledEnabled()) return true; }
+                catch { }
+                return LegacyValue() != null && LegacyApproved();
+            }
+#endif
+        }
         set
         {
-            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+#if !EXPERIMENTAL_MANAGED_TRAY
+            lock (Gate)
             {
-                if (value) k.SetValue(Name, "\"" + Process.GetCurrentProcess().MainModule.FileName + "\"");
-                else k.DeleteValue(Name, false);
+                if (value) Enable();
+                else
+                {
+                    SetLegacy(false);
+                    try { RemoveTask(); }
+                    catch (Exception e) { Store.Log("startup: could not remove login task: " + e.Message); }
+                }
             }
+#endif
+        }
+    }
+
+    // Only move a legacy entry for THIS executable; a test build must never redirect
+    // the user's installed startup. Explicitly disabled Windows entries stay disabled.
+    internal static void MigrateLegacy()
+    {
+        lock (Gate)
+        {
+            try
+            {
+                string old = LegacyValue();
+                if (!LegacyApproved() || old == null ||
+                    (!string.Equals(old, "\"" + Exe + "\"", StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(old, LegacyCommand, StringComparison.OrdinalIgnoreCase)))
+                    return;
+                Enable();
+            }
+            catch (Exception e) { Store.Log("startup migration: " + e.Message); }
         }
     }
 }

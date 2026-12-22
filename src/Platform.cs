@@ -408,7 +408,14 @@ static class Taskbar
     public static List<IntPtr> Bars()
     {
         var list = new List<IntPtr>();
-        N.EnumWindows((h, l) => { string c = N.ClassOf(h); if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") list.Add(h); return true; }, IntPtr.Zero);
+        N.EnumWindows((h, l) => {
+            string c = N.ClassOf(h);
+            if (c != "Shell_TrayWnd" && c != "Shell_SecondaryTrayWnd") return true;
+            uint pid; N.GetWindowThreadProcessId(h, out pid);
+            try { using (var p = Process.GetProcessById((int)pid)) if (string.Equals(p.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase)) list.Add(h); }
+            catch { }
+            return true;
+        }, IntPtr.Zero);
         return list;
     }
 
@@ -423,6 +430,7 @@ static class Taskbar
     // Called every poll: Explorer re-shows the bar after restarts, display changes and the Win key.
     public static void Hide()
     {
+        if (Bars().Count == 0) return; // Explorer has not created the taskbar yet.
         try
         {
             if (!File.Exists(StateFile)) { Directory.CreateDirectory(Store.Dir); File.WriteAllText(StateFile, State().ToString()); }
@@ -431,6 +439,19 @@ static class Taskbar
         int st = State();
         if ((st & ABS_AUTOHIDE) == 0) SetState(st | ABS_AUTOHIDE);
         foreach (var h in Bars()) if (N.IsWindowVisible(h)) N.ShowWindow(h, SW_HIDE);
+    }
+
+    // Keep the saved pre-dock state, but expose the authentic Explorer tray while the user needs it.
+    public static void ShowTemporarily()
+    {
+        var bars = Bars(); if (bars.Count == 0) return;
+        try
+        {
+            if (!File.Exists(StateFile)) { Directory.CreateDirectory(Store.Dir); File.WriteAllText(StateFile, State().ToString()); }
+        }
+        catch (Exception e) { Store.Log("taskbar: can't save its state: " + e.Message); return; }
+        if ((State() & ABS_AUTOHIDE) != 0) SetState(State() & ~ABS_AUTOHIDE);
+        foreach (var h in bars) N.ShowWindow(h, SW_SHOWNA);
     }
 
     public static void Restore()

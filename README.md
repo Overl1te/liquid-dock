@@ -19,6 +19,8 @@ Based on [Liquid Dock by mistisz](https://github.com/mistisz/liquid-dock).
 - Use the grid button or **Ctrl+Alt+Space** to open it. In **Settings → Start**, optionally bind it to a tap of **Win**. Windows shortcuts such as **Win+R** continue to work; **Ctrl+Esc** opens the system Start menu.
 - Settings → Start also controls size, glass opacity, spacing, visible sections, search scope and animations.
 - The dock can retract over maximized windows. Its app menu has a separate, confirmed **End task** action; ordinary **Close** remains available.
+- Integrated system tray with configurable icon grid, inherited dock appearance, and native application context menus. The native Windows Notification Center remains accessible.
+- Faster login startup, improved auto-hide behavior, indexed app search, and window thumbnails.
 
 The upstream release downloads do not include these fork changes. Build this checkout using the instructions below.
 
@@ -36,13 +38,23 @@ Pick the controls, their order and the panel's look in Settings › Control Cent
 
 ## Build
 
-Needs only the .NET Framework 4.8 that ships with Windows:
+Requires Windows with .NET Framework 4.8, the .NET 8 SDK, and the locked NuGet dependencies for ManagedShell.
 
-```
-build.cmd
+```powershell
+Push-Location experimental/ManagedNativeTray
+dotnet restore --locked-mode
+dotnet build -c Release --no-restore
+Pop-Location
+.\build.cmd
 ```
 
-This produces `LiquidDock.exe`.
+This produces the complete runnable package in `dist\LiquidDock`. Keep all DLLs and the configuration file next to `LiquidDock.exe`.
+
+The ordinary build includes an integrated system tray, with real application notification icons and mouse callbacks through [ManagedShell](https://github.com/cairoshell/ManagedShell). Choose its layout and glass appearance in Settings > System tray. The notification bell opens Windows' native Notification Center. If the integrated tray cannot initialize, the native hidden-icons popup remains a fallback.
+
+Settings are retained in `%APPDATA%\LiquidDock`. For a local upgrade, exit the running dock first, then replace the complete program files. The optional logon task uses the existing executable path and runs without elevation.
+
+See [third-party notices](THIRD-PARTY-NOTICES.md) for dependency licenses.
 
 ## Command-line options
 

@@ -220,7 +220,11 @@ class SettingsWindow : Window
         host.Children.Add(noResults);
         Content = root;
 
-        BuildGeneral(); BuildStart(); BuildLayout(); BuildItems(); BuildAppearance(); BuildAnimations(); BuildBehavior(); BuildControlCenter(); BuildDisplays(); BuildPresets();
+        BuildGeneral(); BuildStart(); BuildLayout(); BuildItems(); BuildAppearance(); BuildAnimations(); BuildBehavior(); BuildControlCenter();
+#if MANAGED_TRAY
+        BuildSystemTray();
+#endif
+        BuildDisplays(); BuildPresets();
         ShowPage("General");
 
         Action onChanged = () => { RefreshAll(); backdrop.BlurBehind = glass != null && Theme.Transparency; backdrop.InvalidateVisual(); };
@@ -825,6 +829,38 @@ class SettingsWindow : Window
 
     DisplayPos Pos() { return S.Pos(Monitors.Find(S.Monitor).Id); }
 
+#if MANAGED_TRAY
+    void BuildSystemTray()
+    {
+        var p = AddPage("System tray", "⋯", 0x5E5CE6, false);
+        var c = AddCard(p, Loc.T("Tray icon grid"));
+        Field(c, "TrayInheritLayout", Loc.T("Follow dock sizing"), Loc.T("Uses proportional dock icon size, scale, spacing and padding."));
+        Slider(c, "TrayPanelColumns", Loc.T("Icons per row"), "", Loc.T("Number of columns in the tray panel."));
+        var layout = new[] {
+            Slider(c, "TrayPanelIconSize", Loc.T("Icon size"), Loc.T("px"), Loc.T("Size of tray icon artwork.")),
+            Slider(c, "TrayPanelSpacing", Loc.T("Icon spacing"), Loc.T("px"), Loc.T("Space between tray icons.")),
+            Slider(c, "TrayPanelPadding", Loc.T("Panel padding"), Loc.T("px"), Loc.T("Space around the tray grid.")),
+            Slider(c, "TrayPanelScale", Loc.T("Size"), "%", Loc.T("Scale of the entire tray panel."))
+        };
+        c = AddCard(p, Loc.T("Appearance"));
+        Field(c, "TrayInheritGlass", Loc.T("Follow dock glass"), Loc.T("Uses dock tint, opacity, blur and corner radius."));
+        var appearance = new[] {
+            Slider(c, "TrayPanelOpacity", Loc.T("Glass opacity"), "%", Loc.T("Changes the tray background only, not the icons.")),
+            Slider(c, "TrayPanelBlur", Loc.T("Background blur"), "%", Loc.T("Blends from clear glass (0) to fully blurred backdrop (100).")),
+            Slider(c, "TrayPanelRadius", Loc.T("Corner radius"), Loc.T("px"), Loc.T("How rounded the panel's corners are."))
+        };
+        refresh.Add(() => { foreach(var e in layout) e.IsEnabled = !S.TrayInheritLayout; foreach(var e in appearance) e.IsEnabled = !S.TrayInheritGlass; });
+        Note(c, Loc.T("The tray always follows the dock theme, tint color, reflections and animation. Reopen the tray to see changes."));
+        Row(c, Loc.T("Reset tray appearance"), Loc.T("Restore the tray defaults without changing the dock or Control Center."),
+            Btn(Loc.T("Reset"), () => {
+                var d = new Settings();
+                S.TrayInheritLayout = d.TrayInheritLayout; S.TrayInheritGlass = d.TrayInheritGlass;
+                foreach (var k in Settings.Ranges.Keys.Where(k => k.StartsWith("TrayPanel"))) S.Set(k, d.Get(k));
+                App.Changed();
+            }));
+        RefreshAll();
+    }
+#endif
     // ---------- Control Center ----------
     void BuildControlCenter()
     {
@@ -1146,6 +1182,8 @@ class SettingsWindow : Window
                 case ItemKind.Clock: return Loc.T("Widget  ·  clock");
                 case ItemKind.Battery: return Loc.T("Widget  ·  battery");
                 case ItemKind.ControlCenter: return Loc.T("Quick settings panel");
+                case ItemKind.SystemTray: return Loc.T("Open tray apps and hidden icons");
+                case ItemKind.Notifications: return Loc.T("Open the Windows Notification Center");
                 case ItemKind.Launcher: return Loc.T("Search and open applications");
                 default: return Loc.T("Widget  ·  now playing");
             }
@@ -1162,6 +1200,8 @@ class SettingsWindow : Window
                 case ItemKind.Clock: return Loc.T("Clock");
                 case ItemKind.Battery: return Loc.T("Battery");
                 case ItemKind.ControlCenter: return Loc.T("Control Center");
+                case ItemKind.SystemTray: return Loc.T("System tray");
+                case ItemKind.Notifications: return Loc.T("Notification Center");
                 case ItemKind.Launcher: return Loc.T("Applications");
                 default: return Loc.T("Now Playing");
             }
@@ -1260,6 +1300,8 @@ class SettingsWindow : Window
             add(m, Loc.T("Battery Widget"), () => Insert(new ItemSpec { Kind = ItemKind.Battery }));
             add(m, Loc.T("Now Playing Widget"), () => Insert(new ItemSpec { Kind = ItemKind.Media }));
             add(m, Loc.T("Control Center"), () => Insert(new ItemSpec { Kind = ItemKind.ControlCenter }));
+            add(m, Loc.T("System tray"), () => Insert(new ItemSpec { Kind = ItemKind.SystemTray }));
+            add(m, Loc.T("Notification Center"), () => Insert(new ItemSpec { Kind = ItemKind.Notifications }));
             add(m, Loc.T("Applications"), () => Insert(new ItemSpec { Kind = ItemKind.Launcher }));
             return m;
         }
@@ -1369,6 +1411,12 @@ class SettingsWindow : Window
                     break;
                 case ItemKind.Media:
                     details.Children.Add(Label(Loc.T("Shows what's playing in any app that supports Windows media controls (Spotify, browsers, Media Player…). Click for album art and play / pause / skip.")));
+                    break;
+                case ItemKind.SystemTray:
+                    details.Children.Add(Label(Loc.T("Click in the dock to open the native Windows hidden-icons popup. The full taskbar stays out of the way.")));
+                    break;
+                case ItemKind.Notifications:
+                    details.Children.Add(Label(Loc.T("Click in the dock to open the Windows Notification Center and calendar (Win+N).")));
                     break;
                 case ItemKind.ControlCenter:
                     details.Children.Add(Label(Loc.T("Click it in the dock for Wi-Fi, Bluetooth, sound, brightness and other quick settings. Choose the controls on the Control Center page.")));

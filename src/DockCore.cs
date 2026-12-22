@@ -57,6 +57,8 @@ public class DockItem
             case ItemKind.Battery: AutoName = Loc.T("Battery"); break;
             case ItemKind.Media: AutoName = Loc.T("Now Playing"); break;
             case ItemKind.ControlCenter: AutoName = Loc.T("Control Center"); break;
+            case ItemKind.SystemTray: AutoName = Loc.T("System tray"); break;
+            case ItemKind.Notifications: AutoName = Loc.T("Notification Center"); break;
             case ItemKind.Launcher: AutoName = Loc.T("Applications"); break;
             case ItemKind.Divider: AutoName = Loc.T("Divider"); break;
         }
@@ -303,6 +305,16 @@ class DockCore
         }
     }
 
+    public bool PickerOpen;
+
+    public Rect PickerAnchorRect(DockItem it)
+    {
+        // Reserve the tip of the raised icon even if the hover spring is still moving.
+        double v = EdgeOff + PadY;
+        double raised = Size * Math.Max(Peak, it.Scale.X) + Math.Max(0, Math.Max(S.Lift * Unit, it.Lift.X));
+        return MapRect(it.C - Size / 2, v, it.C + Size / 2, v + raised);
+    }
+
     public Rect ItemRect(DockItem it)
     {
         double v = EdgeOff + PadY;
@@ -416,7 +428,7 @@ class DockCore
             dc.Pop();
             if (RemoveMode && DragItem.Pinned) DrawBubble(dc, Loc.T("Remove"), new Point(p.X, r.Top - 6), ink, 1);
         }
-        if (LabelA > 0.01 && HoverItem != null && Items.Contains(HoverItem) && HoverItem.IsTile)
+        if (!PickerOpen && LabelA > 0.01 && HoverItem != null && Items.Contains(HoverItem) && HoverItem.IsTile)
         {
             double v = gv0 + PadY + HoverItem.Sz + HoverItem.Lift.X + 10;
             DrawLabel(dc, LabelFor(HoverItem), HoverItem.C, v, ink);
@@ -567,6 +579,32 @@ class DockCore
                 }
                 var bt = T(label, s * 0.22, White);
                 dc.DrawText(bt, new Point(c.X - bt.Width / 2, c.Y - bt.Height / 2));
+                return;
+
+            case ItemKind.SystemTray:
+                dc.DrawRoundedRectangle(TileDark, null, r, rad, rad);
+                // Notification icon overflow: a chevron above a row of tray dots.
+                var trayPen = Round(White, s * 0.055);
+                dc.DrawLine(trayPen, new Point(c.X - s * 0.22, c.Y - s * 0.025), new Point(c.X, c.Y - s * 0.23));
+                dc.DrawLine(trayPen, new Point(c.X, c.Y - s * 0.23), new Point(c.X + s * 0.22, c.Y - s * 0.025));
+                for (int trayDot = -1; trayDot <= 1; trayDot++)
+                    dc.DrawEllipse(White, null, new Point(c.X + trayDot * s * 0.16, c.Y + s * 0.18), s * 0.035, s * 0.035);
+                return;
+
+            case ItemKind.Notifications:
+                dc.DrawRoundedRectangle(TileDark, null, r, rad, rad);
+                // Bell outline in the same glass tile style as the other built-in buttons.
+                var bellPen = Round(White, s * 0.045);
+                var bell = new StreamGeometry();
+                using (var bc = bell.Open())
+                {
+                    bc.BeginFigure(new Point(c.X - s * 0.25, c.Y + s * 0.14), false, true);
+                    bc.BezierTo(new Point(c.X - s * 0.15, c.Y + s * 0.045), new Point(c.X - s * 0.17, c.Y - s * 0.01), new Point(c.X - s * 0.17, c.Y - s * 0.08), true, true);
+                    bc.BezierTo(new Point(c.X - s * 0.17, c.Y - s * 0.32), new Point(c.X + s * 0.17, c.Y - s * 0.32), new Point(c.X + s * 0.17, c.Y - s * 0.08), true, true);
+                    bc.BezierTo(new Point(c.X + s * 0.17, c.Y - s * 0.01), new Point(c.X + s * 0.15, c.Y + s * 0.045), new Point(c.X + s * 0.25, c.Y + s * 0.14), true, true);
+                }
+                dc.DrawGeometry(null, bellPen, bell);
+                dc.DrawEllipse(White, null, new Point(c.X, c.Y + s * 0.235), s * 0.045, s * 0.035);
                 return;
 
             case ItemKind.ControlCenter:

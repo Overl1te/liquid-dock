@@ -6,6 +6,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using System.Security.Principal;
+using System.Threading.Tasks;
 
 internal static class EndTask
 {
@@ -49,7 +51,7 @@ internal static class EndTask
         return pid > 4 && pid != OwnPid && OwnSession != 0 && ProcessIdToSessionId(pid, out session) && session == OwnSession;
     }
 
-    static Target Read(Handle handle, uint pid)
+    static Target Identity(Handle handle, uint pid)
     {
         if (handle == null || handle.IsInvalid) return null;
         bool critical;
@@ -59,8 +61,83 @@ internal static class EndTask
         var path = new StringBuilder(length);
         if (!QueryFullProcessImageName(handle, 0, path, ref length) || length == 0) return null;
         string image = path.ToString();
-        if (SharedHosts.Contains(Path.GetFileNameWithoutExtension(image))) return null;
         return new Target(pid, started, image);
+    }
+
+    static Target Read(Handle handle, uint pid)
+    {
+        var t = Identity(handle, pid);
+        return t != null && !SharedHosts.Contains(Path.GetFileNameWithoutExtension(t.Image)) ? t : null;
+    }
+
+    internal static readonly string Explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(Handle process, uint access, out IntPtr token);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(Handle process, uint timeout);
+
+    static uint ShellPid()
+    {
+        uint pid;
+        return N.GetWindowThreadProcessId(GetShellWindow(), out pid) == 0 ? 0 : pid;
+    }
+
+    static Target ShellIdentity(Handle process, uint pid)
+    {
+        var t = Identity(process, pid);
+        IntPtr token;
+        if (t == null || !Explorer.Equals(t.Image, StringComparison.OrdinalIgnoreCase) ||
+            !OpenProcessToken(process, 8, out token)) return null;
+        try
+        {
+            using (var shell = new WindowsIdentity(token))
+            using (var self = WindowsIdentity.GetCurrent())
+                return self.User != null && self.User.Equals(shell.User) && ShellPid() == pid ? t : null;
+        }
+        finally { CloseHandle(token); }
+    }
+
+    internal static Target CurrentShell()
+    {
+        uint pid = ShellPid();
+        if (!EligiblePid(pid)) return null;
+        using (var h = OpenProcess(Query, false, pid)) return ShellIdentity(h, pid);
+    }
+
+    internal static bool SameShell(Target expected, Target actual)
+    {
+        return expected != null && actual != null && actual.Pid == expected.Pid && actual.Started == expected.Started &&
+            Explorer.Equals(expected.Image, StringComparison.OrdinalIgnoreCase) && Explorer.Equals(actual.Image, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static async Task<bool> Recover(Func<bool> ready, Func<bool> start, Func<Task> delay)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            if (ready()) return true;
+            if (i == 12 && !start()) return false; // give Windows time to restore its shell first
+            await delay().ConfigureAwait(false);
+        }
+        return ready();
+    }
+
+    internal static async Task<bool> RestartShell(Target expected)
+    {
+        if (expected == null || !EligiblePid(expected.Pid) || !File.Exists(Explorer)) return false;
+        using (var self = WindowsIdentity.GetCurrent())
+            if (new WindowsPrincipal(self).IsInRole(WindowsBuiltInRole.Administrator)) return false;
+        using (var h = OpenProcess(Query | Kill | 0x100000, false, expected.Pid))
+        {
+            if (!SameShell(expected, ShellIdentity(h, expected.Pid)) || !TerminateProcess(h, 0)) return false;
+            await Task.Run(() => WaitForSingleObject(h, 5000)).ConfigureAwait(false);
+        }
+        return await Recover(() => {
+            var current = CurrentShell();
+            return current != null && !SameShell(expected, current);
+        }, () => {
+            if (ShellPid() != 0) return true;
+            using (var p = Process.Start(new ProcessStartInfo(Explorer) { UseShellExecute = false,
+                WorkingDirectory = Path.GetDirectoryName(Explorer) })) return p != null;
+        }, () => Task.Delay(250)).ConfigureAwait(false);
     }
 
     internal static List<Target> ForWindows(IEnumerable<IntPtr> windows)

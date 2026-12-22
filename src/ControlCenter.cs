@@ -881,7 +881,7 @@ class ControlCenterView : Grid
 
     FrameworkElement MediaCard()
     {
-        var art = new Border { Width = 58, Height = 58, CornerRadius = new CornerRadius(12), HorizontalAlignment = HorizontalAlignment.Left };
+        var art = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(9), HorizontalAlignment = HorizontalAlignment.Left };
         var note = GlyphText("", 24, null);
         note.Foreground = Brushes.White;
         art.Child = note;
@@ -893,10 +893,12 @@ class ControlCenterView : Grid
         controls.Children.Add(GlyphButton("", 32, Loc.T("Previous"), Widgets.Previous, out ignore));
         controls.Children.Add(play);
         controls.Children.Add(GlyphButton("", 32, Loc.T("Next"), Widgets.Next, out ignore));
-        var g = new Grid { Margin = new Thickness(14, 14, 14, 8) };
-        for (int i = 0; i < 4; i++) g.RowDefinitions.Add(new RowDefinition { Height = i < 3 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(title, 1); Grid.SetRow(artist, 2); Grid.SetRow(controls, 3);
-        g.Children.Add(art); g.Children.Add(title); g.Children.Add(artist); g.Children.Add(controls);
+        var g = new Grid { Margin = new Thickness(14, 10, 14, 6) };
+        var timeline = PanelContent.Timeline();
+        title.Margin = new Thickness(0, 3, 0, 0);
+        for (int i = 0; i < 5; i++) g.RowDefinitions.Add(new RowDefinition { Height = i < 4 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(title, 1); Grid.SetRow(artist, 2); Grid.SetRow(timeline, 3); Grid.SetRow(controls, 4);
+        g.Children.Add(art); g.Children.Add(title); g.Children.Add(artist); g.Children.Add(timeline); g.Children.Add(controls);
         ImageSource shownArt = null;
         bool first = true;
         into.Add(() =>

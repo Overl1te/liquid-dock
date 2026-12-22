@@ -164,6 +164,32 @@ static class Widgets
         catch (Exception e) { Store.Log("media refresh: " + e.Message); }
     }
 
+    internal static double Position(double position, double duration, double age, double rate, bool playing)
+    {
+        if (!(duration > 0 && duration < TimeSpan.MaxValue.TotalSeconds && position >= 0 && position <= duration))
+            return -1;
+        if (playing && rate > 0 && rate < double.PositiveInfinity)
+            position += Math.Max(0, age) * rate;
+        return Math.Min(duration, position);
+    }
+
+    internal static double Progress(out double duration)
+    {
+        duration = 0;
+        var current = session;
+        if (current == null || !HasMedia) return -1;
+        try
+        {
+            var t = current.GetTimelineProperties();
+            var info = current.GetPlaybackInfo();
+            duration = t.EndTime.TotalSeconds - t.StartTime.TotalSeconds;
+            return Position(t.Position.TotalSeconds - t.StartTime.TotalSeconds, duration,
+                (DateTimeOffset.UtcNow - t.LastUpdatedTime).TotalSeconds, info.PlaybackRate ?? 1,
+                info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing);
+        }
+        catch { return -1; }
+    }
+
     public static async void PlayPause() { try { if (session != null) await Await(session.TryTogglePlayPauseAsync()); } catch { } }
     public static async void Next() { try { if (session != null) await Await(session.TrySkipNextAsync()); } catch { } }
     public static async void Previous() { try { if (session != null) await Await(session.TrySkipPreviousAsync()); } catch { } }
@@ -174,6 +200,11 @@ class PanelStyle
     public double Radius = 22, Tint = 0.5;
     public Thickness Padding = new Thickness(18, 16, 18, 16);
     public bool Fluid; // the card springs to new heights as its content changes
+    public bool Backdrop = true;
+    public bool Compact;
+    public double Gap = 10;
+    public double BlurStrength = 1;
+    public double? OpacityOverride;
 }
 
 // Measures its content at its natural height and reports changes, so the panel can animate to it.
@@ -198,7 +229,7 @@ class FluidHost : Decorator
 // A floating glass card that springs open from a dock icon and closes when it loses focus.
 class GlassPanel : Window
 {
-    const double M = 18;
+    double M { get { return st.Compact || !st.Backdrop ? 2 : 18; } }
     readonly PanelStyle st;
     readonly Glass glass;
     readonly Grid card;
@@ -215,26 +246,41 @@ class GlassPanel : Window
     bool closing, closed;
     public event Action Done = delegate { };
     public Func<bool> Back; // Escape goes back first when this returns true
+    bool passive;
+#if MANAGED_TRAY
+    TrayPanelWatcher trayWatcher;
+#endif
 
-    public GlassPanel(FrameworkElement content, N.RECT anchorPx, Edge edge, MonitorInfo mon, PanelStyle style = null)
+    public void ActivateForInput()
     {
-        this.anchor = anchorPx; this.edge = edge; this.mon = mon;
+        passive = false;
+        if (!Activate() && hwnd != IntPtr.Zero) Apps.Focus(hwnd);
+    }
+
+    public GlassPanel(FrameworkElement content, N.RECT anchorPx, Edge edge, MonitorInfo mon, PanelStyle style = null, bool passive = false)
+    {
+        this.anchor = anchorPx; this.edge = edge; this.mon = mon; this.passive = passive;
+        ShowActivated = !passive;
         st = style ?? new PanelStyle();
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
         Topmost = true; ShowInTaskbar = false; ResizeMode = ResizeMode.NoResize; Title = "Liquid Dock";
-        glass = Glass.Create(true);
+        glass = st.Backdrop ? Glass.Create(true) : null;
         if (glass != null) new WindowInteropHelper(this).Owner = glass.Hwnd;
         card = new Grid { Margin = new Thickness(M), RenderTransform = zoom, Opacity = 0 };
         card.RenderTransformOrigin = edge == Edge.Bottom ? new Point(0.5, 1) : edge == Edge.Top ? new Point(0.5, 0) : edge == Edge.Left ? new Point(0, 0.5) : new Point(1, 0.5);
-        backdrop = new GlassBackdrop { Radius = st.Radius, MinTint = st.Tint, BlurBehind = glass != null };
-        card.Children.Add(backdrop);
+        if (st.Backdrop)
+        {
+            backdrop = new GlassBackdrop { Radius = st.Radius, MinTint = st.Tint, BlurBehind = glass != null && st.BlurStrength > 0 && Theme.Transparency, OpacityOverride = st.OpacityOverride };
+            card.Children.Add(backdrop);
+        }
         if (st.Fluid) fluid = new FluidHost { Child = content };
         card.Children.Add(new Border { Padding = st.Padding, Child = fluid ?? (UIElement)content });
         card.SetResourceReference(TextElement.ForegroundProperty, "Text");
         Content = card;
         card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Width = Math.Ceiling(card.DesiredSize.Width + 2 * M);
-        Height = Math.Ceiling(card.DesiredSize.Height + 2 * M);
+        double extra = st.Backdrop && !st.Compact ? 2 * M : 0; // DesiredSize already includes the grid margin.
+        Width = Math.Ceiling(card.DesiredSize.Width + extra);
+        Height = Math.Ceiling(card.DesiredSize.Height + extra);
         if (fluid != null)
         {
             // The window covers all the room the card may grow into; its empty part is transparent and lets clicks through.
@@ -247,24 +293,48 @@ class GlassPanel : Window
             fluid.Resized += () => { height.T = fluid.Natural; anim.Kick(); };
         }
         anim = new Animator(Step, Render);
-        Action restyle = backdrop.InvalidateVisual; // light/dark can change while the panel is open
-        App.SettingsChanged += restyle;
-        Closed += delegate { App.SettingsChanged -= restyle; };
-        SourceInitialized += delegate { hwnd = new WindowInteropHelper(this).Handle; Place(); };
-        Deactivated += delegate { Dismiss(); };
+        if (backdrop != null)
+        {
+            Action restyle = backdrop.InvalidateVisual; // light/dark can change while the panel is open
+            App.SettingsChanged += restyle;
+            Closed += delegate { App.SettingsChanged -= restyle; };
+        }
+        SourceInitialized += delegate
+        {
+            hwnd = new WindowInteropHelper(this).Handle;
+            if (passive) N.AddExStyle(hwnd, N.WS_EX_NOACTIVATE | N.WS_EX_TOOLWINDOW);
+            Place();
+        };
+        Deactivated += delegate
+        {
+#if MANAGED_TRAY
+            if (content is ManagedTrayView) return; // callback apps may legitimately take foreground
+#endif
+            var picker = content as WindowPicker;
+            if (picker == null || !picker.MenuOpen) Dismiss();
+        };
         PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { if (Back == null || !Back()) Dismiss(); e.Handled = true; } };
         Loaded += delegate
         {
             open.T = 1; anim.Kick();
+#if MANAGED_TRAY
+            var trayView = content as ManagedTrayView;
+            if (trayView != null)
+            {
+                trayWatcher = new TrayPanelWatcher(card, anchor, Dismiss);
+                trayView.Interacting = trayWatcher.Callback;
+                Closed += delegate { if(trayWatcher != null) trayWatcher.Dispose(); trayView.Interacting = delegate { }; };
+            }
+#endif
             // A panel that never gets focus would never get Deactivated, so make sure it does.
-            if (!IsActive) Dispatcher.BeginInvoke(new Action(() => { if (!IsActive && hwnd != IntPtr.Zero) Apps.Focus(hwnd); }), System.Windows.Threading.DispatcherPriority.Input);
+            if (!passive && !IsActive) Dispatcher.BeginInvoke(new Action(() => { if (!passive && !IsActive && hwnd != IntPtr.Zero) Apps.Focus(hwnd); }), System.Windows.Threading.DispatcherPriority.Input);
         };
     }
 
     void Place()
     {
         double k = mon.Scale;
-        int w = (int)Math.Round(Width * k), h = (int)Math.Round(Height * k), m = (int)Math.Round(M * k), gap = (int)Math.Round(10 * k);
+        int w = (int)Math.Round(Width * k), h = (int)Math.Round(Height * k), m = (int)Math.Round(M * k), gap = (int)Math.Round(st.Gap * k);
         int cx = (anchor.Left + anchor.Right) / 2, cy = (anchor.Top + anchor.Bottom) / 2, x, y;
         if (edge == Edge.Bottom) { x = cx - w / 2; y = anchor.Top - h + m - gap; }
         else if (edge == Edge.Top) { x = cx - w / 2; y = anchor.Bottom - m + gap; }
@@ -285,6 +355,9 @@ class GlassPanel : Window
     {
         if (closing) return;
         closing = true;
+#if MANAGED_TRAY
+        if (trayWatcher != null) trayWatcher.Dispose();
+#endif
         open.T = 0;
         anim.Kick();
     }
@@ -325,7 +398,7 @@ class GlassPanel : Window
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         var o = new Point(M + w * card.RenderTransformOrigin.X, top + h * card.RenderTransformOrigin.Y);
         var r = new Rect(o.X + (M - o.X) * s, o.Y + (top - o.Y) * s, w * s, h * s);
-        glass.Update(r, st.Radius * s, dpi, a, true);
+        glass.Update(r, st.Radius * s, dpi, a * st.BlurStrength, Theme.Transparency);
     }
 }
 
@@ -438,6 +511,44 @@ static class PanelContent
         return b;
     }
 
+    static string Timestamp(double seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Floor(seconds));
+        return t.TotalHours >= 1 ? (int)t.TotalHours + t.ToString(@"\:mm\:ss") : t.ToString(@"m\:ss");
+    }
+
+    public static FrameworkElement Timeline()
+    {
+        var root = new StackPanel { Margin = new Thickness(0, 5, 0, 0), IsHitTestVisible = false };
+        var track = new Grid { Height = 4 };
+        var rail = new Border { CornerRadius = new CornerRadius(2), Opacity = .18 };
+        var fill = new Border { CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left };
+        rail.SetResourceReference(Border.BackgroundProperty, "Text");
+        fill.SetResourceReference(Border.BackgroundProperty, "Accent");
+        track.Children.Add(rail);
+        track.Children.Add(fill);
+        root.Children.Add(track);
+        var labels = new Grid { Margin = new Thickness(0, 2, 0, 0) };
+        var left = new TextBlock { FontSize = 10, Opacity = .74 };
+        var right = new TextBlock { FontSize = 10, Opacity = .74, HorizontalAlignment = HorizontalAlignment.Right };
+        labels.Children.Add(left);
+        labels.Children.Add(right);
+        root.Children.Add(labels);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        Action update = () =>
+        {
+            double length;
+            double elapsed = Widgets.Progress(out length);
+            fill.Width = elapsed < 0 ? 0 : track.ActualWidth * elapsed / length;
+            left.Text = elapsed < 0 ? "--:--" : Timestamp(elapsed);
+            right.Text = elapsed < 0 ? "--:--" : Timestamp(length);
+        };
+        timer.Tick += delegate { update(); };
+        root.Loaded += delegate { update(); timer.Start(); };
+        root.Unloaded += delegate { timer.Stop(); };
+        return root;
+    }
+
     public static FrameworkElement Media()
     {
         var art = new Border { Width = 168, Height = 168, CornerRadius = new CornerRadius(14), HorizontalAlignment = HorizontalAlignment.Center };
@@ -450,7 +561,7 @@ static class PanelContent
         buttons.Children.Add(play);
         buttons.Children.Add(Glyph("", 18, Widgets.Next, Loc.T("Next")));
         var root = new StackPanel { Width = 240 };
-        root.Children.Add(art); root.Children.Add(title); root.Children.Add(artist); root.Children.Add(source); root.Children.Add(buttons);
+        root.Children.Add(art); root.Children.Add(title); root.Children.Add(artist); root.Children.Add(source); root.Children.Add(Timeline()); root.Children.Add(buttons);
         var tile = new TileView(ItemKind.Media, 168);
         return Live(root, () =>
         {

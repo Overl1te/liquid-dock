@@ -1,6 +1,7 @@
 // Optional Win-tap replacement. Chords are passed through unchanged; no keys are recorded.
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Threading;
 
 internal sealed class WinTapState
@@ -35,6 +36,11 @@ internal sealed class WinStartKey : IDisposable
     readonly Action open;
     readonly HookProc callback;
     readonly WinTapState state = new WinTapState();
+    readonly Input[] leftMask = Mask(0x5B), rightMask = Mask(0x5C);
+    static readonly int InputSize = Marshal.SizeOf(typeof(Input));
+    readonly ManualResetEventSlim ready = new ManualResetEventSlim(false);
+    volatile Dispatcher hookDispatcher;
+    volatile bool active, disposed;
     IntPtr hook;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -76,16 +82,43 @@ internal sealed class WinStartKey : IDisposable
     {
         dispatcher = ui; open = openStart;
         callback = Receive;
-        hook = SetWindowsHookEx(WH_KEYBOARD_LL, callback, GetModuleHandle(null), 0);
+        // Windows may silently remove a timed-out keyboard hook. Never host it on the
+        // UI dispatcher, which also loads icons, measures the launcher and animates the dock.
+        var thread = new Thread(RunHook) { Name = "Liquid Dock Win tap", IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.Wait(600);
     }
 
-    internal bool Active { get { return hook != IntPtr.Zero; } }
+    void RunHook()
+    {
+        var pump = Dispatcher.CurrentDispatcher;
+        hookDispatcher = pump;
+        try
+        {
+            if (!disposed)
+                hook = SetWindowsHookEx(WH_KEYBOARD_LL, callback, GetModuleHandle(null), 0);
+            active = hook != IntPtr.Zero;
+            ready.Set();
+            if (active && !disposed) Dispatcher.Run();
+        }
+        finally
+        {
+            if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
+            hook = IntPtr.Zero;
+            active = false;
+            ready.Set();
+            GC.KeepAlive(callback);
+        }
+    }
+
+    internal bool Active { get { return active && !disposed; } }
 
     static bool Held(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 
     IntPtr Receive(int code, IntPtr message, IntPtr data)
     {
-        if (code < 0) return CallNextHookEx(hook, code, message, data);
+        if (code < 0 || disposed) return CallNextHookEx(hook, code, message, data);
         var e = (HookData)Marshal.PtrToStructure(data, typeof(HookData));
         if (!e.Extra.Equals(Marker))
         {
@@ -95,8 +128,8 @@ internal sealed class WinStartKey : IDisposable
             {
                 // Preserve the real Win-down and finish its key-up after a harmless mask key.
                 // If Windows rejects the synthetic input (e.g. UIPI), allow the original Win-up.
-                var input = new[] { Key(MaskKey, 0), Key(MaskKey, KeyUp), Key((ushort)e.Key, KeyUp | Extended) };
-                if (SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input))) == input.Length)
+                var input = e.Key == 0x5B ? leftMask : rightMask;
+                if (SendInput((uint)input.Length, input, InputSize) == input.Length)
                 {
                     dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (Active) open(); }));
                     return new IntPtr(1);
@@ -109,9 +142,14 @@ internal sealed class WinStartKey : IDisposable
     static Input Key(ushort code, uint flags)
     { return new Input { Type = 1, Data = new InputData { Keyboard = new KeyInput { Key = code, Flags = flags, Extra = Marker } } }; }
 
+    static Input[] Mask(ushort key)
+    { return new[] { Key(MaskKey, 0), Key(MaskKey, KeyUp), Key(key, KeyUp | Extended) }; }
+
     public void Dispose()
     {
-        if (Active) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
-        GC.KeepAlive(callback);
+        if (disposed) return;
+        disposed = true;
+        var pump = hookDispatcher;
+        if (pump != null && !pump.HasShutdownStarted) pump.BeginInvokeShutdown(DispatcherPriority.Send);
     }
 }

@@ -334,6 +334,32 @@ static class SelfTest
 
     static void Tests()
     {
+#if MANAGED_TRAY
+        var life = new TrayDismissPolicy();
+        life.Callback(100);
+        Check(!life.Tick(110, true, false, false, true, false), "tray remains open during icon-generated focus change");
+        Check(!life.Tick(1000, false, true, false, false, false), "tray retains callback app menu");
+        Check(!life.Tick(1050, false, false, false, false, false) && !life.Tick(1499, false, false, false, false, false)
+            && life.Tick(1500, false, false, false, false, false), "tray closes after 450ms beyond real bounds");
+        var crossing = new TrayDismissPolicy();
+        Check(!crossing.Tick(100, false, false, false, false, false) && !crossing.Tick(500, true, false, false, false, false)
+            && !crossing.Tick(700, false, false, false, false, false), "moving across dock/popup gap resets leave delay");
+        Check(crossing.Tick(720, true, false, false, true, false), "genuine focus switch closes tray");
+        crossing.Callback(800);
+        Check(crossing.Tick(810, false, false, true, false, false) && crossing.Tick(811, true, false, false, false, true), "outside press and Esc close even in callback grace");
+        var traySettings = new Settings { Scale = 80, IconSize = 60, TintOpacity = 23, Blur = 62, CornerRadius = 32 };
+        var inherited = new TrayPanelMetrics(traySettings);
+        Check(Math.Abs(inherited.Icon - 60 * 24.0 / 54 * .8) < .01 && inherited.Opacity == .23 && inherited.Blur == .62 && inherited.Radius == 25.6,
+            "tray inherits dock sizing and glass settings");
+        traySettings.TrayInheritGlass = false; traySettings.TrayInheritLayout = false;
+        traySettings.TrayPanelIconSize = 32; traySettings.TrayPanelColumns = 6; traySettings.TrayPanelOpacity = 53; traySettings.TrayPanelRadius = 14;
+        Store.Save(traySettings);
+        var traySaved = Store.Load(); var custom = new TrayPanelMetrics(traySaved);
+        Check(custom.Icon == 32 && custom.Columns == 6 && custom.Opacity == .53 && custom.Radius == 14 && traySaved.CcOpacity == 40,
+            "independent tray parameters persist without altering Control Center");
+        traySaved.TrayPanelColumns = 99; traySaved.Normalize();
+        Check(traySaved.TrayPanelColumns == 7, "tray grid column count clamped");
+#endif
         string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         string explorer = Path.Combine(win, "explorer.exe"), notepad = Path.Combine(win, "notepad.exe"), regedit = Path.Combine(win, "regedit.exe");
 
@@ -409,12 +435,29 @@ static class SelfTest
 
         Store.Save(new Settings { Version = 2, Items = new List<ItemSpec> { AppSpec(explorer), AppSpec(Settings.RecycleBin) } });
         var upgraded = Store.Load();
-        Check(upgraded.Version == 4 && upgraded.Items.Select(i => i.Kind).SequenceEqual(new[] { ItemKind.Launcher, ItemKind.App, ItemKind.ControlCenter, ItemKind.App }) && upgraded.Items[1].Path == explorer && upgraded.Items[3].Path == Settings.RecycleBin,
-            "upgrading from version 2 adds the Control Center icon once, before the Recycle Bin");
-        upgraded.Items.RemoveAll(i => i.Kind == ItemKind.ControlCenter || i.Kind == ItemKind.Launcher);
+        var builtIn = new[] { ItemKind.ControlCenter, ItemKind.Launcher, ItemKind.SystemTray, ItemKind.Notifications };
+        Check(upgraded.Version == 5 && upgraded.Items.Select(i => i.Kind).SequenceEqual(new[] { ItemKind.Launcher, ItemKind.App, ItemKind.ControlCenter, ItemKind.SystemTray, ItemKind.Notifications, ItemKind.App }) && upgraded.Items[1].Path == explorer && upgraded.Items[5].Path == Settings.RecycleBin,
+            "upgrading from version 2 adds the built-in panel icons once before the Recycle Bin");
+        upgraded.Items.RemoveAll(i => builtIn.Contains(i.Kind));
         Store.Save(upgraded);
-        Check(!Store.Load().Items.Any(i => i.Kind == ItemKind.ControlCenter || i.Kind == ItemKind.Launcher), "removed built-in icons stay removed");
-        Check(Settings.DefaultItems().Count(i => i.Kind == ItemKind.ControlCenter) == 1, "new docks come with the Control Center icon");
+        Check(!Store.Load().Items.Any(i => builtIn.Contains(i.Kind)), "removed built-in icons stay removed");
+        Check(builtIn.All(k => Settings.DefaultItems().Count(i => i.Kind == k) == 1), "new docks come with all built-in panel icons");
+        Store.Save(new Settings { Version = 4, Items = new List<ItemSpec> { AppSpec(explorer), new ItemSpec { Kind = ItemKind.SystemTray } } });
+        var nativePanels = Store.Load();
+        Check(nativePanels.Version == 5 && nativePanels.Items.Select(i => i.Kind).SequenceEqual(new[] { ItemKind.App, ItemKind.SystemTray, ItemKind.Notifications }),
+            "version 4 migration adds only missing system panel icons and retains existing pins");
+        Check(DockCore.TileImage(new ItemSpec { Kind = ItemKind.SystemTray }, false) != null && DockCore.TileImage(new ItemSpec { Kind = ItemKind.Notifications }, true) != null,
+            "native panel tiles render in both themes");
+        Check(NativeShellPanels.InputSize == (IntPtr.Size == 8 ? 40 : 28), "native keyboard input uses correct Win32 ABI alignment");
+        Check(NativeShellPanels.IsTrayClass("Shell_TrayWnd") && NativeShellPanels.IsTrayClass("#32768") && NativeShellPanels.IsTrayClass("TopLevelWindowForOverflowXamlIsland") && !NativeShellPanels.IsTrayClass("Notepad"),
+            "recognizes native tray, overflow, menu windows, not arbitrary apps");
+        Check(NativeShellPanels.IsOverflowControl("SystemTrayIcon", "SystemTray.NormalButton", "Show hidden icons") &&
+            NativeShellPanels.IsOverflowControl("SystemTrayIcon", "SystemTray.NormalButton", "Показать скрытые значки") &&
+            NativeShellPanels.IsOverflowControl("SystemTrayIcon", "SystemTray.NormalButton", "Скрыть скрытые значки") &&
+            !NativeShellPanels.IsOverflowControl("SystemTrayIcon", "SystemTray.NormalButton", "Some application") &&
+            !NativeShellPanels.IsOverflowControl("SystemTrayIcon", "SystemTray.OmniButton", "Show hidden icons") &&
+            !NativeShellPanels.IsOverflowControl("Other", "SystemTray.NormalButton", "Show hidden icons"),
+            "only explicit localized overflow chevrons can be invoked; arbitrary tray apps are never launched");
 
         int rows;
         var cells = ControlCenter.Pack(new[] { new Size(2, 1), new Size(2, 2), new Size(2, 1), new Size(2, 1), new Size(2, 1), new Size(4, 1), new Size(1, 1) }, 4, out rows);

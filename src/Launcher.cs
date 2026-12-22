@@ -161,6 +161,10 @@ internal sealed class StartDockAnchor
 internal sealed class LauncherWindow : Window
 {
     readonly TextBox search;
+    System.Windows.Threading.DispatcherTimer indexTimer;
+    string indexTerm;
+    bool indexBusy, indexReady, indexClosed;
+    List<LaunchEntry> indexResults = new List<LaunchEntry>();
     readonly TextBlock status, placeholder;
     readonly ScrollViewer scroll;
     readonly Border listArea, listHeader;
@@ -281,6 +285,9 @@ internal sealed class LauncherWindow : Window
         Content = surface;
         if (real)
         {
+            indexTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(230) };
+            indexTimer.Tick += (s, e) => { indexTimer.Stop(); SearchIndex(); };
+            Closed += (s, e) => { indexClosed = true; indexTimer.Stop(); };
             StartAssets.Updated += UpdateCatalog;
             Closed += (s, e) => StartAssets.Updated -= UpdateCatalog;
         }
@@ -615,18 +622,52 @@ internal sealed class LauncherWindow : Window
     }
 
 
+    void QueueIndexSearch(bool needed)
+    {
+        if (indexTimer == null || indexClosed) return;
+        string term = needed ? IndexedApps.Term(search.Text) : null;
+        if (string.Equals(term, indexTerm, StringComparison.OrdinalIgnoreCase)) return;
+        indexTerm = term;
+        indexReady = false;
+        indexResults.Clear();
+        indexTimer.Stop();
+        if (term != null) indexTimer.Start();
+    }
+
+    async void SearchIndex()
+    {
+        if (indexClosed || indexBusy || indexReady || indexTerm == null) return;
+        string term = indexTerm;
+        indexBusy = true;
+        List<LaunchEntry> results;
+        try { results = await System.Threading.Tasks.Task.Run(() => IndexedApps.Find(term)); }
+        catch (Exception) { results = new List<LaunchEntry>(); }
+        finally { indexBusy = false; }
+        if (indexClosed) return;
+        if (!string.Equals(term, indexTerm, StringComparison.OrdinalIgnoreCase))
+        {
+            if (indexTerm != null && !indexTimer.IsEnabled) indexTimer.Start();
+            return;
+        }
+        indexReady = true;
+        indexResults = results;
+        Refresh();
+    }
+
     void Refresh()
     {
         body.Children.Clear();
         listArea.Child = null;
         bool querying = !string.IsNullOrWhiteSpace(search.Text);
         matches = LaunchCatalog.Find(querying ? searchable : apps, search.Text);
+        QueueIndexSearch(querying && matches.Count == 0);
+        if (querying && matches.Count == 0 && indexReady) matches = indexResults;
         status.Text = "";
         bool listing = false;
         if (querying)
         {
             Heading(Loc.T("Search results"), Button(Loc.T("Search files in Windows"), SearchWindows));
-            if (matches.Count == 0) Note(Loc.T("Nothing matches your search."));
+            if (matches.Count == 0) Note(Loc.T(indexTerm != null && !indexReady ? "Searching for applications…" : "Nothing matches your search."));
             else { SetList(matches); listing = true; }
         }
         else if (showRecent || showAll)
